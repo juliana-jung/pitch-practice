@@ -75,7 +75,7 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 <div class="vt" role="tablist"><button id="vSheet" aria-selected="true">악보</button><button id="vRoll" aria-selected="false">음 막대</button></div>
 <style>
 .vt{display:flex;gap:6px;margin-top:10px}.vt button{flex:1;min-height:40px}.vt button[aria-selected=true]{background:var(--acc2);border-color:var(--acc);font-weight:500}
-.sheetbox{position:relative;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:16px;height:min(60vh,560px);min-height:300px;overflow:auto;-webkit-overflow-scrolling:touch}
+.sheetbox{position:relative;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:16px;height:min(60vh,560px);min-height:300px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
 #sheet{position:relative;min-height:100%}
 .sheetmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:15px;text-align:center;padding:20px;pointer-events:none}
 .szoom{position:sticky;bottom:8px;float:right;margin:-52px 8px 0 0;display:flex;gap:6px;z-index:5}.szoom button{min-width:44px;padding:0;background:rgba(255,255,255,.92)}
@@ -182,17 +182,17 @@ function parseMusicXML(text,fname){
  const title=txt(doc,'work > work-title')||txt(doc,'movement-title')||fname.replace(/\.[^.]+$/,'');
  const pname={};doc.querySelectorAll('part-list > score-part').forEach(sp=>pname[sp.id]=txt(sp,'part-name')||sp.id);
  let bpm=0;const fifths=+(txt(doc,'key > fifths')||0);const snd=doc.querySelector('sound[tempo]');if(snd)bpm=Math.round(+snd.getAttribute('tempo'));
- const parts=[...doc.querySelectorAll('score-partwise > part')];
+ const parts=[...doc.querySelectorAll('score-partwise > part')];let gIdx=0;
  const perPart=parts.map(part=>{let div=1;const ms=[];
   for(const m of part.querySelectorAll(':scope > measure')){let pos=0,max=0,last=0;const notes=[];
    for(const el of m.children){const tg=el.tagName;
     if(tg=='attributes'){const d=q(el,'divisions');if(d)div=+d.textContent}
     else if(tg=='backup'){pos-=+txt(el,'duration')/div}
     else if(tg=='forward'){pos+=+txt(el,'duration')/div;max=Math.max(max,pos)}
-    else if(tg=='note'){if(q(el,'grace'))continue;const dur=(+txt(el,'duration')||0)/div;const chord=!!q(el,'chord');const on=chord?last:pos;if(!chord){last=pos;pos+=dur;max=Math.max(max,pos)}
+    else if(tg=='note'){const gi=gIdx++;if(q(el,'grace'))continue;const dur=(+txt(el,'duration')||0)/div;const chord=!!q(el,'chord');const on=chord?last:pos;if(!chord){last=pos;pos+=dur;max=Math.max(max,pos)}
      if(q(el,'rest')||!q(el,'pitch'))continue;
      const st=txt(el,'pitch > step'),al=Math.round(+txt(el,'pitch > alter')||0),oc=+txt(el,'pitch > octave');
-     notes.push({on,d:dur,midi:(oc+1)*12+STEP[st]+al,name:nameOf(st,al,oc),v:(txt(el,'staff')||'1')+'-'+(txt(el,'voice')||'1'),stop:!!el.querySelector('tie[type=stop]')})}}
+     notes.push({on,d:dur,midi:(oc+1)*12+STEP[st]+al,name:nameOf(st,al,oc),v:(txt(el,'staff')||'1')+'-'+(txt(el,'voice')||'1'),stop:!!el.querySelector('tie[type=stop]'),gi})}}
    ms.push({num:m.getAttribute('number')||'',max,notes})}
   return ms});
  const nM=Math.max(...perPart.map(p=>p.length));const measures=[];let s=0;
@@ -200,19 +200,19 @@ function parseMusicXML(text,fname){
  const tracks=[];
  parts.forEach((part,pi)=>{const all=[],byV={};
   perPart[pi].forEach((m,i)=>m.notes.forEach(n=>{const t=measures[i].start+n.on;const key=n.v;
-   if(n.stop){const prev=(byV[key]||[]).slice().reverse().find(x=>x.midi==n.midi&&Math.abs(x.t+x.d-t)<1e-3);if(prev){prev.d+=n.d;return}}
-   const note={t,d:n.d,midi:n.midi,name:n.name};(byV[key]=byV[key]||[]).push(note);all.push(note)}));
+   if(n.stop){const prev=(byV[key]||[]).slice().reverse().find(x=>x.midi==n.midi&&Math.abs(x.t+x.d-t)<1e-3);if(prev){prev.d+=n.d;prev.gi.push(n.gi);return}}
+   const note={t,d:n.d,midi:n.midi,name:n.name,gi:[n.gi]};(byV[key]=byV[key]||[]).push(note);all.push(note)}));
   const nm=pname[part.id]||('Part '+(pi+1));const keys=Object.keys(byV).sort();
   tracks.push({name:nm,notes:all});
   if(keys.length>1)keys.forEach((k,ki)=>tracks.push({name:nm+' · '+(ki+1)+'성부',notes:byV[k].map(n=>({...n}))}))});
- return{title,bpm,measures,tracks,fifths};
+ return{title,bpm,measures,tracks,fifths,xml:text};
 }
 
 // ---------- MIDI ----------
 function parseMIDI(buf,fname){
  const d=new Uint8Array(buf),dv=new DataView(buf);if(String.fromCharCode(...d.subarray(0,4))!='MThd')throw new Error('MIDI 아님');
  const ntr=dv.getUint16(10),div=dv.getUint16(12);if(div&0x8000)throw new Error('SMPTE');
- let p=8+dv.getUint32(4);const ts=[],tempos=[],tracks=[];let sf=0,endT=0;
+ let p=8+dv.getUint32(4);const ts=[],tempos=[],tracks=[];let sf=null,endT=0;
  const vlq=()=>{let v=0,b;do{b=d[p++];v=(v<<7)|(b&127)}while(b&128);return v};
  for(let t=0;t<ntr&&p<d.length;t++){if(String.fromCharCode(...d.subarray(p,p+4))!='MTrk')break;const len=dv.getUint32(p+4);p+=8;const end=p+len;
   let tick=0,st=0,name='';const on={},notes=[];
@@ -221,7 +221,7 @@ function parseMIDI(buf,fname){
     if(ty==3&&!name)name=new TextDecoder().decode(da).trim();
     else if(ty==0x58)ts.push({t:tick,n:da[0],dd:2**da[1]});
     else if(ty==0x51)tempos.push({t:tick,us:(da[0]<<16)|(da[1]<<8)|da[2]});
-    else if(ty==0x59)sf=(da[0]<<24)>>24;continue}
+    else if(ty==0x59&&sf==null)sf=(da[0]<<24)>>24;continue}
    if(b==0xF0||b==0xF7){p++;p+=vlq();continue}
    if(b&0x80){st=b;p++}const hi=st&0xF0,ch=st&15;
    if(hi==0xC0||hi==0xD0){p++;continue}
@@ -230,7 +230,7 @@ function parseMIDI(buf,fname){
    else if(hi==0x80||(hi==0x90&&v==0)){const s=(on[k]||[]).shift();if(s!=null&&ch!=9&&tick>s)notes.push({t:s/div,d:(tick-s)/div,midi:a})}}
   p=end;endT=Math.max(endT,tick/div);if(notes.length)tracks.push({name:name||('성부 '+(tracks.length+1)),notes})}
  const SH=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],FL=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
- tracks.forEach(tr=>tr.notes.forEach(n=>{n.name=(sf<0?FL:SH)[n.midi%12]+(Math.floor(n.midi/12)-1)}));
+ tracks.forEach(tr=>tr.notes.forEach(n=>{n.name=((sf||0)<0?FL:SH)[n.midi%12]+(Math.floor(n.midi/12)-1)}));
  const KO={soprano:'소프라노',alto:'알토',tenor:'테너',bass:'베이스',baritone:'바리톤','mezzo-soprano':'메조소프라노'};
  tracks.forEach(tr=>{const k=tr.name.toLowerCase();for(const e in KO)if(k.startsWith(e)){tr.name=KO[e]+tr.name.slice(e.length);break}});
  ts.sort((a,b)=>a.t-b.t);const measures=[];let q=0,i=0,cur={n:4,dd:4};
@@ -239,7 +239,7 @@ function parseMIDI(buf,fname){
  const sig=m=>tracks.map(tr=>tr.notes.filter(n=>n.t>=m.start-1e-6&&n.t<m.start+m.len-1e-6).map(n=>(n.t-m.start).toFixed(3)+':'+n.d.toFixed(3)+':'+n.midi).join(',')).join('|');
  let num=0,prevSig=null,prevRep=false;measures.forEach((m,j)=>{const sg=sig(m);const rep=j>0&&!prevRep&&sg==prevSig&&m.len==measures[j-1].len&&sg.length>3;if(rep){m.n=num+'′'}else{num++;m.n=String(num)}prevSig=sg;prevRep=rep});
  let bpm=0;if(tempos.length){tempos.sort((a,b)=>a.t-b.t);const w={};tempos.forEach((tp,j)=>{const nx=j+1<tempos.length?tempos[j+1].t:endT*div;const b=Math.round(6e7/tp.us);w[b]=(w[b]||0)+(nx-tp.t)});bpm=+Object.keys(w).sort((a,b)=>w[b]-w[a])[0];if(bpm>160||bpm<30)bpm=0}
- return{fifths:sf,title:fname.replace(/\.midi?$/i,'').replace(/_\d{10,}$/,'').replace(/_+/g,' ').trim(),bpm,measures,tracks};
+ return{fifths:sf==null?undefined:sf,title:fname.replace(/\.midi?$/i,'').replace(/_\d{10,}$/,'').replace(/_+/g,' ').trim(),bpm,measures,tracks};
 }
 
 // ---------- 상태 ----------
@@ -248,7 +248,7 @@ const view={ppq:56,x:0};
 function key(){return 'pp_lines:'+score.title}
 function saveLines(){store.set(key(),{lines,cur})}
 function loadScore(sc){
- score=sc;target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
+ score=sc;if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
  score.tracks.forEach(t=>t.notes.forEach(n=>{n.snd=[...new Set(t.notes.filter(o=>o.t<=n.t+1e-6&&o.t+o.d>n.t+1e-6).map(o=>o.midi))].sort((a,b)=>b-a)}));
  const sv=store.get(key());const last=score.measures.length-1;
  lines=sv&&sv.lines&&sv.lines.length?sv.lines:[{name:'기본 선율',segs:[{a:0,b:last,tr:0,pk:'0'}]}];cur=sv&&sv.cur<lines.length?sv.cur:0;
@@ -261,6 +261,7 @@ function loadScore(sc){
  $('#trks').innerHTML=score.tracks.map((t,i)=>`<label class="chk"><input type="checkbox" data-i="${i}" ${incl[i]?'checked':''}><span class="dot" style="background:${COLORS[i%COLORS.length]}"></span>${esc(t.name)}</label>`).join('');
  view.x=0;renderLines();
 }
+function guessFifths(sc){const c=new Array(12).fill(0);sc.tracks.forEach(t=>t.notes.forEach(n=>c[((n.midi%12)+12)%12]+=n.d));let best=0,bs=-1;for(let f=-6;f<=6;f++){const to=((f*7)%12+12)%12;const v=[0,2,4,5,7,9,11].reduce((a,x)=>a+c[(x+to)%12],0);if(v>bs+1e-9){bs=v;best=f}}return best}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
 // ---------- 선율 조립 ----------
@@ -400,7 +401,13 @@ const U=12; // 4분음표 = 12
 const PLAIN=[[48,'whole',0],[36,'half',1],[24,'half',0],[18,'quarter',1],[12,'quarter',0],[9,'eighth',1],[6,'eighth',0],[3,'16th',0]],TRIP=[[16,'half'],[8,'quarter'],[4,'eighth'],[2,'16th']];
 function pieces(L){const out=[];let g=0;while(L>0&&g++<40){let v=null;if(L%3==0){v=PLAIN.find(x=>x[0]<=L)}else{const t=TRIP.find(x=>x[0]<=L);if(t)v=[t[0],t[1],0,1]}if(!v)break;out.push(v);L-=v[0]}return out}
 function xmlPitch(name){const m=/^([A-G])(#{1,2}|b{1,2})?(-?\d)$/.exec(name);const al=m[2]?(m[2][0]=='#'?1:-1)*m[2].length:0;return`<pitch><step>${m[1]}</step>${al?`<alter>${al}</alter>`:''}<octave>${m[3]}</octave></pitch>`}
-function toXML(){
+function colorXML(){const doc=new DOMParser().parseFromString(score.xml,'application/xml');const all=doc.getElementsByTagName('note');const NS=doc.documentElement.namespaceURI;
+ line.forEach(n=>(n.gi||[]).forEach(g=>{const el=all[g];if(!el)return;let nh=[...el.children].find(c=>c.tagName=='notehead');
+  if(!nh){nh=doc.createElementNS(NS,'notehead');nh.textContent='normal';const before=[...el.children].find(c=>['notations','lyric','play','listen'].includes(c.tagName));before?el.insertBefore(nh,before):el.appendChild(nh)}
+  nh.setAttribute('color','#1f8a2c')}));
+ return new XMLSerializer().serializeToString(doc)}
+let emitted=new Set();
+function toXML(){emitted=new Set();
  const M=score.measures,mS=M.map(m=>Math.round(m.start*U)),mE=M.map(m=>Math.round((m.start+m.len)*U));
  const parts=score.tracks.map((t,i)=>({t,i})).filter(o=>incl[o.i]);
  let pl='',body='';
@@ -423,7 +430,7 @@ function toXML(){
     if(!segs.length){x+=`<note><rest measure="yes"/><duration>${len}</duration><voice>1</voice></note>`;return}
     segs.forEach(e=>{const s=Math.max(e.s,a,pos),en=Math.min(e.e,b);if(en<=s)return;rest(s-pos);const ps=pieces(en-s);
      ps.forEach((p,pk)=>{const tStop=pk>0||s>e.s,tStart=pk<ps.length-1||en<e.e;
-      e.ns.forEach((n,ci)=>{const mine=lineSet.has(n);const col=mine?' color="#1f8a2c"':'';
+      e.ns.forEach((n,ci)=>{const mine=lineSet.has(n);if(mine)emitted.add(n);const col='';
        x+=`<note${col}>${ci?'<chord/>':''}${xmlPitch(n.name)}<duration>${p[0]}</duration>${tStop?'<tie type="stop"/>':''}${tStart?'<tie type="start"/>':''}<voice>${vn}</voice><type>${p[1]}</type>${p[2]?'<dot/>':''}${p[3]?'<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>':''}${vi==0&&voices.length>1&&segs.length?'<stem>up</stem>':vi>0?'<stem>down</stem>':''}${mine?'<notehead color="#1f8a2c">normal</notehead>':''}${tStop||tStart?`<notations>${tStop?'<tied type="stop"/>':''}${tStart?'<tied type="start"/>':''}</notations>`:''}</note>`})});
      pos=en});
     rest(b-pos)});
@@ -436,13 +443,13 @@ async function renderSheet(){
  try{await loadOSMD()}catch(e){msg.textContent='악보 그리기 도구를 불러오지 못했어요. 인터넷 연결을 확인하거나 "음 막대" 보기를 써 주세요.';return}
  try{
   if(!osmd){osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#sheet'),{autoResize:true,backend:'svg',drawTitle:false,drawSubtitle:false,drawComposer:false,drawLyricist:false,drawCredits:false,drawPartNames:true,drawPartAbbreviations:true,drawMeasureNumbers:true,followCursor:false,cursorsOptions:[{type:0,color:'#e8a10c',alpha:0.45,follow:false}]})}
-  await osmd.load(toXML());
+  await osmd.load(score.xml?colorXML():toXML());
   if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;
  }catch(e){msg.hidden=false;msg.textContent='이 악보는 오선으로 그리지 못했어요. "음 막대" 보기를 써 주세요.';console.error(e)}
 }
 $('#szi').onclick=()=>{if(!osmd)return;sheetZoom=Math.min(1.6,(sheetZoom||0.7)*1.2);osmd.zoom=sheetZoom;osmd.render()};
 $('#szo').onclick=()=>{if(!osmd)return;sheetZoom=Math.max(0.35,(sheetZoom||0.7)/1.2);osmd.zoom=sheetZoom;osmd.render()};
-window.ppDebug={toXML:()=>toXML()};
+window.ppDebug={emitted:()=>emitted,toXML:()=>toXML(),st:()=>({line,score,lines,cur}),set:(segs)=>{lines[cur].segs=segs;renderLines()}};
 function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.cursor;
  try{if(c.hidden)c.show();let it=c.iterator;if(it.currentTimeStamp.RealValue*4>q+1e-3){c.reset();it=c.iterator}
   let g=0;while(!c.iterator.EndReached&&g++<400){const cl=c.iterator.clone();cl.moveToNext();if(cl.EndReached||cl.currentTimeStamp.RealValue*4>q+1e-3)break;c.next()}
@@ -451,7 +458,7 @@ function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.curso
 // ---------- 파일 ----------
 $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();
  try{let sc;if(/\.midi?$/i.test(f.name)){sc=parseMIDI(await f.arrayBuffer(),f.name)}else{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
-  sc=parseMusicXML(text,f.name)}store.set('pp_score',sc);loadScore(sc)}
+  sc=parseMusicXML(text,f.name)}try{localStorage.setItem('pp_score',JSON.stringify(sc))}catch(_){const c={...sc};delete c.xml;store.set('pp_score',c)}loadScore(sc)}
  catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.musicxml, .xml, .mxl) 또는 MIDI(.mid) 파일인지 확인해 주세요'}
  e.target.value=''};
 
