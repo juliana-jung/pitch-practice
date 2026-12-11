@@ -45,6 +45,7 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 <header class="top">
   <h1 id="ttl">합창 음정 연습<small id="sub">악보를 불러오세요</small></h1>
   <label class="filebtn"><button class="pri" tabindex="-1">악보 불러오기</button><input id="file" type="file"></label>
+  <button id="lib" aria-label="내 곡 목록">📚 내 곡</button>
   <button id="edit" aria-label="선율 편집">✏️ 편집</button>
 </header>
 
@@ -149,6 +150,22 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
 .share{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 .ord{display:grid;grid-template-columns:1fr 44px 44px auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.ord button{padding:0}.ord button:disabled{opacity:.3}
 </style>
+<style>
+.libp{position:fixed;inset:0;z-index:50;background:rgba(30,50,25,.35);display:flex;align-items:flex-end;justify-content:center}
+.libp .box{background:var(--card);width:100%;max-width:820px;max-height:80vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:14px max(14px,env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom));box-shadow:0 -8px 24px rgba(40,70,30,.2)}
+.song{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.song .nm{font-weight:500;line-height:1.3}.song .nm small{display:block;font-weight:300;font-size:13px;color:var(--soft)}
+.song.on .nm{color:var(--acc)}.song .del{color:var(--bad);padding:0 12px}
+.empty2{color:var(--soft);font-size:14px;padding:16px 0}
+</style>
+<div class="libp" id="libp" hidden>
+ <div class="box" role="dialog" aria-label="내 곡 목록">
+  <div class="edhead"><h2>📚 내 곡 목록</h2><button class="pri" id="libClose">닫기</button></div>
+  <p class="hint" style="margin-top:0">불러온 곡과 편집한 선율은 이 휴대폰(이 브라우저)에 자동으로 저장돼요. 곡을 누르면 편집하던 상태 그대로 열려요.</p>
+  <div id="songs"></div>
+  <div class="row" style="margin-top:12px"><label class="filebtn"><button tabindex="-1">＋ 새 곡 불러오기</button><input id="file2" type="file"></label></div>
+ </div>
+</div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
   <div class="edhead"><h2>✏️ 선율 편집 (선생님용)</h2><button class="pri" id="edClose">완료</button></div>
@@ -272,10 +289,29 @@ function parseMIDI(buf,fname){
 // ---------- 상태 ----------
 let score=null,lines=null,cur=0,line=[],lineSet=new Set(),lineKeys=new Set(),incl=[],renderedTracks=[];
 const view={ppq:56,x:0};
-function key(){return 'pp_lines:'+score.title}
-function saveLines(){store.set(key(),{lines,cur,curName:lines[cur]&&lines[cur].name})}
+function key(){return 'pp_lines:'+(score.id||score.title)}
+let songTimer=0;function saveLines(){const v={lines,cur,curName:lines[cur]&&lines[cur].name};store.set(key(),v);clearTimeout(songTimer);songTimer=setTimeout(()=>saveSong(),400)}
+// ---------- 내 곡 목록 (IndexedDB) ----------
+const DB={p:null,open(){return this.p||(this.p=new Promise((res,rej)=>{if(!window.indexedDB)return rej(new Error('noidb'));const r=indexedDB.open('pitch-practice',1);r.onupgradeneeded=()=>r.result.createObjectStore('songs',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+ async tx(mode,fn){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('songs',mode),st=t.objectStore('songs');let out;const rq=fn(st);if(rq)rq.onsuccess=()=>out=rq.result;t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
+ put(v){return this.tx('readwrite',s=>s.put(v))},get(id){return this.tx('readonly',s=>s.get(id))},all(){return this.tx('readonly',s=>s.getAll())},del(id){return this.tx('readwrite',s=>s.delete(id))}};
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(_){}
+function cleanScore(sc){return{...sc,tracks:sc.tracks.map(t=>({name:t.name,notes:t.notes.map(({snd,...r})=>r)}))}}
+let rawScore=null;
+async function saveSong(){if(!score||!rawScore)return;try{await DB.put({id:score.id,title:score.title,measures:score.measures.length,score:rawScore,lines,cur,curName:lines[cur]&&lines[cur].name,updated:Date.now()});store.set('pp_last',score.id)}catch(e){$('#sub').textContent='저장 공간이 부족해서 곡을 저장하지 못했어요. 쓰지 않는 곡을 지워 주세요.'}}
+async function openSong(id){try{const r=await DB.get(id);if(!r)return false;stop();pausedQ=null;rawScore=r.score;store.set(key2(r.id),{lines:r.lines,cur:r.cur,curName:r.curName});loadScore(JSON.parse(JSON.stringify(r.score)));store.set('pp_last',id);return true}catch(e){return false}}
+function key2(id){return 'pp_lines:'+id}
+async function renderLib(){let all=[];try{all=await DB.all()}catch(e){}all.sort((a,b)=>b.updated-a.updated);
+ $('#songs').innerHTML=all.length?all.map(r=>{const d=new Date(r.updated);const ds=`${d.getMonth()+1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;const nl=(r.lines||[]).filter(l=>!l.hidden).length;
+  return`<div class="song${score&&score.id==r.id?' on':''}" data-id="${esc(r.id)}"><div class="nm">${esc(r.title)}<small>${r.measures}마디 · 파트 ${nl}개 · ${ds} 저장</small></div><button class="op">${score&&score.id==r.id?'열려 있음':'열기'}</button><button class="del" aria-label="${esc(r.title)} 삭제">삭제</button></div>`}).join(''):'<p class="empty2">아직 저장된 곡이 없어요. 아래 버튼으로 악보를 불러오세요.</p>'}
+$('#lib').onclick=()=>{$('#libp').hidden=false;renderLib()};
+$('#libClose').onclick=()=>{$('#libp').hidden=true};
+$('#libp').addEventListener('click',async e=>{if(e.target.id=='libp'){$('#libp').hidden=true;return}const row=e.target.closest('.song');if(!row)return;const id=row.dataset.id;
+ if(e.target.closest('.del')){if(row.dataset.ask!='1'){row.dataset.ask='1';e.target.closest('.del').textContent='정말 삭제?';return}await DB.del(id).catch(()=>{});try{localStorage.removeItem(key2(id))}catch(_){}if(score&&score.id==id){}renderLib();return}
+ if(e.target.closest('.op')||e.target.closest('.nm')){if(!(score&&score.id==id))await openSong(id);$('#libp').hidden=true}});
+$('#file2').onchange=e=>{const f=e.target.files[0];e.target.value='';$('#libp').hidden=true;if(f)importFile(f)};
 function loadScore(sc){
- score=sc;score.tracks.forEach(t=>t.name=koName(t.name));{const baseOf=score.tracks.map((t,i)=>{const m=/^(.*) · \d성부$/.exec(t.name);if(!m)return i;const j=score.tracks.findIndex(x=>x.name==m[1]);return j>=0?j:i});score.tracks.forEach((t,i)=>t.notes.forEach(n=>n.k=baseOf[i]+':'+n.t.toFixed(3)+':'+n.midi))}if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
+ score=sc;if(!score.id)score.id=score.title;score.tracks.forEach(t=>t.name=koName(t.name));{const baseOf=score.tracks.map((t,i)=>{const m=/^(.*) · \d성부$/.exec(t.name);if(!m)return i;const j=score.tracks.findIndex(x=>x.name==m[1]);return j>=0?j:i});score.tracks.forEach((t,i)=>t.notes.forEach(n=>n.k=baseOf[i]+':'+n.t.toFixed(3)+':'+n.midi))}if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
  score.tracks.forEach(t=>t.notes.forEach(n=>{n.snd=[...new Set(t.notes.filter(o=>o.t<=n.t+1e-6&&o.t+o.d>n.t+1e-6).map(o=>o.midi))].sort((a,b)=>b-a)}));
  const sv=store.get(key());const last=score.measures.length-1;
  let L=(sv&&sv.lines||[]).filter(l=>!(l.name=='기본 선율'&&l.segs.length==1&&l.segs[0].tr==0&&l.segs[0].pk=='0'&&l.segs[0].a==0));
@@ -571,14 +607,24 @@ function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.curso
   const el=c.cursorElement,box=$('#sheetbox');if(el){const top=el.offsetTop,h=el.offsetHeight||60;if(top<box.scrollTop+10||top+h>box.scrollTop+box.clientHeight-10)box.scrollTop=Math.max(0,top-box.clientHeight*0.2)}}catch(e){}}
 
 // ---------- 파일 ----------
-$('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();pausedQ=null;
- try{let sc;if(/\.json$/i.test(f.name)){const d=JSON.parse(await f.text());if(d.type!='pitch-practice')throw new Error('json');sc=d.score;store.set('pp_lines:'+sc.title,{lines:d.lines,cur:0,curName:d.lines[0]&&d.lines[0].name})}else if(/\.midi?$/i.test(f.name)){sc=parseMIDI(await f.arrayBuffer(),f.name)}else{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
-  sc=parseMusicXML(text,f.name)}try{localStorage.setItem('pp_score',JSON.stringify(sc))}catch(_){const c={...sc};delete c.xml;store.set('pp_score',c)}loadScore(sc)}
- catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.mxl, .musicxml), MIDI(.mid), 연습 파일(.json)인지 확인해 주세요'}
- e.target.value=''};
+async function importFile(f){stop();pausedQ=null;
+ try{const buf=await f.arrayBuffer(),u=new Uint8Array(buf.slice(0,4)),head=String.fromCharCode(...u);let sc,lns=null;
+  if(head=='MThd'){sc=parseMIDI(buf,f.name)}
+  else if(head.startsWith('PK')){sc=parseMusicXML(await unzip(buf),f.name)}
+  else{const text=new TextDecoder().decode(buf).replace(/^﻿/,'');const t=text.trimStart();
+   if(t[0]=='{'){const d=JSON.parse(t);if(d.type!='pitch-practice')throw new Error('json');sc=d.score;lns=d.lines}else sc=parseMusicXML(text,f.name)}
+  sc.id='s'+Date.now().toString(36);rawScore=cleanScore(sc);
+  if(lns)store.set(key2(sc.id),{lines:lns,cur:0,curName:lns[0]&&lns[0].name});
+  loadScore(sc);await saveSong()}
+ catch(err){console.error(err);$('#sub').textContent='불러오기 실패: MusicXML(.mxl, .musicxml), MIDI(.mid), 연습 파일(.json)인지 확인해 주세요'}}
+$('#file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importFile(f)};
 
 setView(view.mode);nameMode=store.get('pp_nm')||'doremi';document.querySelectorAll('input[name=nm]').forEach(r=>r.checked=r.value==nameMode);
-{const sv=store.get('pp_score');if(sv)loadScore(sv)}
+(async()=>{let last=store.get('pp_last');
+ try{const old=store.get('pp_score');if(old){const id=old.id||old.title;const sv=store.get('pp_lines:'+old.title)||{};old.id=id;const rec={id,title:old.title,measures:old.measures.length,score:cleanScore(old),lines:sv.lines||[],cur:sv.cur||0,curName:sv.curName,updated:Date.now()};
+  if(!(await DB.get(id)))await DB.put(rec);localStorage.removeItem('pp_score');if(!last)last=id}}catch(e){}
+ if(last&&await openSong(last))return;
+ try{const all=await DB.all();if(all.length){all.sort((a,b)=>b.updated-a.updated);await openSong(all[0].id)}}catch(e){}})();
 }
 </script>
 </body>
