@@ -534,9 +534,10 @@ async function renderSheet(){
  try{await loadOSMD()}catch(e){msg.textContent='악보 그리기 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
  try{
   if(!osmd){osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#sheet'),{autoResize:true,backend:'svg',drawTitle:false,drawSubtitle:false,drawComposer:false,drawLyricist:false,drawCredits:false,drawPartNames:true,drawPartAbbreviations:true,drawMeasureNumbers:true,followCursor:false,cursorsOptions:[{type:0,color:'#e8a10c',alpha:0.45,follow:false}]})}
+  const box=$('#sheetbox'),keepTop=box.scrollTop,sh=$('#sheet');sh.style.minHeight=sh.offsetHeight+'px';
   renderedTracks=score.tracks.map((t,i)=>i).filter(i=>score.xml?!/ · \d성부$/.test(score.tracks[i].name):incl[i]);
   await osmd.load(score.xml?colorXML():toXML());
-  if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;if(pendingShow!=null){const ps=pendingShow;pendingShow=null;requestAnimationFrame(()=>showMeasure(ps))}
+  if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;sh.style.minHeight='';if(pendingShow==null)box.scrollTop=keepTop;if(pendingShow!=null){const ps=pendingShow;pendingShow=null;requestAnimationFrame(()=>showMeasure(ps))}
  }catch(e){msg.hidden=false;msg.textContent='이 악보는 그리지 못했어요. 다른 파일(MusicXML)로 다시 불러와 주세요.';console.error(e)}
 }
 $('#szi').onclick=()=>{if(!osmd)return;sheetZoom=Math.min(1.6,(sheetZoom||0.7)*1.2);osmd.zoom=sheetZoom;osmd.render()};
