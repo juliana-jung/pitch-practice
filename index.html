@@ -44,7 +44,7 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 </style>
 <header class="top">
   <h1 id="ttl">합창 음정 연습<small id="sub">악보를 불러오세요</small></h1>
-  <label class="filebtn"><button class="pri" tabindex="-1">악보 불러오기</button><input id="file" type="file" accept=".xml,.musicxml,.mxl,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml"></label>
+  <label class="filebtn"><button class="pri" tabindex="-1">악보 불러오기</button><input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml"></label>
 </header>
 
 <style>
@@ -74,7 +74,7 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 </style>
 <div class="rollbox" id="rollbox">
   <canvas id="roll"></canvas>
-  <div class="empty" id="empty">MusicXML 악보를 불러오면 여기에 음이 그려져요</div>
+  <div class="empty" id="empty">MusicXML 또는 MIDI 악보를 불러오면 여기에 음이 그려져요</div>
   <div class="zoom"><button id="zo" aria-label="축소">－</button><button id="zi" aria-label="확대">＋</button></div>
 </div>
 
@@ -197,6 +197,40 @@ function parseMusicXML(text,fname){
   tracks.push({name:nm,notes:all});
   if(keys.length>1)keys.forEach((k,ki)=>tracks.push({name:nm+' · '+(ki+1)+'성부',notes:byV[k].map(n=>({...n}))}))});
  return{title,bpm,measures,tracks};
+}
+
+// ---------- MIDI ----------
+function parseMIDI(buf,fname){
+ const d=new Uint8Array(buf),dv=new DataView(buf);if(String.fromCharCode(...d.subarray(0,4))!='MThd')throw new Error('MIDI 아님');
+ const ntr=dv.getUint16(10),div=dv.getUint16(12);if(div&0x8000)throw new Error('SMPTE');
+ let p=8+dv.getUint32(4);const ts=[],tempos=[],tracks=[];let sf=0,endT=0;
+ const vlq=()=>{let v=0,b;do{b=d[p++];v=(v<<7)|(b&127)}while(b&128);return v};
+ for(let t=0;t<ntr&&p<d.length;t++){if(String.fromCharCode(...d.subarray(p,p+4))!='MTrk')break;const len=dv.getUint32(p+4);p+=8;const end=p+len;
+  let tick=0,st=0,name='';const on={},notes=[];
+  while(p<end){tick+=vlq();let b=d[p];
+   if(b==0xFF){const ty=d[p+1];p+=2;const l=vlq();const da=d.subarray(p,p+l);p+=l;
+    if(ty==3&&!name)name=new TextDecoder().decode(da).trim();
+    else if(ty==0x58)ts.push({t:tick,n:da[0],dd:2**da[1]});
+    else if(ty==0x51)tempos.push({t:tick,us:(da[0]<<16)|(da[1]<<8)|da[2]});
+    else if(ty==0x59)sf=(da[0]<<24)>>24;continue}
+   if(b==0xF0||b==0xF7){p++;p+=vlq();continue}
+   if(b&0x80){st=b;p++}const hi=st&0xF0,ch=st&15;
+   if(hi==0xC0||hi==0xD0){p++;continue}
+   const a=d[p],v=d[p+1];p+=2;const k=ch*128+a;
+   if(hi==0x90&&v>0){(on[k]=on[k]||[]).push(tick)}
+   else if(hi==0x80||(hi==0x90&&v==0)){const s=(on[k]||[]).shift();if(s!=null&&ch!=9&&tick>s)notes.push({t:s/div,d:(tick-s)/div,midi:a})}}
+  p=end;endT=Math.max(endT,tick/div);if(notes.length)tracks.push({name:name||('성부 '+(tracks.length+1)),notes})}
+ const SH=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],FL=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+ tracks.forEach(tr=>tr.notes.forEach(n=>{n.name=(sf<0?FL:SH)[n.midi%12]+(Math.floor(n.midi/12)-1)}));
+ const KO={soprano:'소프라노',alto:'알토',tenor:'테너',bass:'베이스',baritone:'바리톤','mezzo-soprano':'메조소프라노'};
+ tracks.forEach(tr=>{const k=tr.name.toLowerCase();for(const e in KO)if(k.startsWith(e)){tr.name=KO[e]+tr.name.slice(e.length);break}});
+ ts.sort((a,b)=>a.t-b.t);const measures=[];let q=0,i=0,cur={n:4,dd:4};
+ while(q<endT-1e-6){while(i<ts.length&&ts[i].t/div<=q+1e-6)cur=ts[i++];const len=cur.n*4/cur.dd;measures.push({n:String(measures.length+1),start:q,len});q+=len}
+ // 반복 기호로 두 번 연주된 마디(모든 성부가 앞 마디와 똑같음)는 악보와 번호를 맞추려고 "n′"로 표시
+ const sig=m=>tracks.map(tr=>tr.notes.filter(n=>n.t>=m.start-1e-6&&n.t<m.start+m.len-1e-6).map(n=>(n.t-m.start).toFixed(3)+':'+n.d.toFixed(3)+':'+n.midi).join(',')).join('|');
+ let num=0,prevSig=null,prevRep=false;measures.forEach((m,j)=>{const sg=sig(m);const rep=j>0&&!prevRep&&sg==prevSig&&m.len==measures[j-1].len&&sg.length>3;if(rep){m.n=num+'′'}else{num++;m.n=String(num)}prevSig=sg;prevRep=rep});
+ let bpm=0;if(tempos.length){tempos.sort((a,b)=>a.t-b.t);const w={};tempos.forEach((tp,j)=>{const nx=j+1<tempos.length?tempos[j+1].t:endT*div;const b=Math.round(6e7/tp.us);w[b]=(w[b]||0)+(nx-tp.t)});bpm=+Object.keys(w).sort((a,b)=>w[b]-w[a])[0];if(bpm>160||bpm<30)bpm=0}
+ return{title:fname.replace(/\.midi?$/i,'').replace(/_\d{10,}$/,'').replace(/_+/g,' ').trim(),bpm,measures,tracks};
 }
 
 // ---------- 상태 ----------
@@ -347,9 +381,9 @@ function listen(){if(!micOn)return;an.getFloatTimeDomainData(buf);const f=yin(bu
 
 // ---------- 파일 ----------
 $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();
- try{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
-  const sc=parseMusicXML(text,f.name);store.set('pp_score',sc);loadScore(sc)}
- catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.musicxml, .xml, .mxl) 파일인지 확인해 주세요'}
+ try{let sc;if(/\.midi?$/i.test(f.name)){sc=parseMIDI(await f.arrayBuffer(),f.name)}else{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
+  sc=parseMusicXML(text,f.name)}store.set('pp_score',sc);loadScore(sc)}
+ catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.musicxml, .xml, .mxl) 또는 MIDI(.mid) 파일인지 확인해 주세요'}
  e.target.value=''};
 
 nameMode=store.get('pp_nm')||'doremi';document.querySelectorAll('input[name=nm]').forEach(r=>r.checked=r.value==nameMode);
