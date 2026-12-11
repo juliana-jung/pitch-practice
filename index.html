@@ -175,7 +175,7 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집</h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.12-3</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -204,6 +204,8 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
    <div id="fixTools" hidden>
     <h3>음높이</h3>
     <div class="tb"><button data-f="up">▲ 반음</button><button data-f="dn">▼ 반음</button><button data-f="oup">▲ 옥타브</button><button data-f="odn">▼ 옥타브</button><button data-f="enh" id="fEnh">♯↔♭ 다른 이름</button></div>
+    <h3>음표 기둥</h3>
+    <div class="tb"><button data-f="stem" data-q="up">기둥 위로 ↑</button><button data-f="stem" data-q="down">기둥 아래로 ↓</button><button data-f="stem" data-q="auto">자동</button></div>
     <h3>길이</h3>
     <div class="tb"><button data-f="len" data-q="4">온음표</button><button data-f="len" data-q="2">2분</button><button data-f="len" data-q="1">4분</button><button data-f="len" data-q="0.5">8분</button><button data-f="len" data-q="0.25">16분</button><button data-f="dot">점 ·</button></div>
     <h3>바꾸기</h3>
@@ -686,7 +688,7 @@ $('#mLine').onclick=()=>setMode(false);$('#mFix').onclick=()=>setMode(true);
 function showSel(){const e=selGi!=null&&score&&score.ix?score.ix.find(x=>x.gi==selGi):null;$('#fixTools').hidden=!e;if(!e){$('#selInfo').textContent='선택한 음이 없어요';markSel();return}
  const bt=score.tracks.filter(t=>!/ · \d성부$/.test(t.name));const TN={4:'온',3:'점2분',2:'2분',1.5:'점4분',1:'4분',0.75:'점8분',0.5:'8분',0.375:'점16분',0.25:'16분',0.125:'32분'};const tn=TN[Math.round(e.d*1000)/1000]||(+e.d.toFixed(2)+'박 ');
  $('#selInfo').textContent=`${score.measures[e.m]?score.measures[e.m].n:''}마디 · ${bt[e.pi]?bt[e.pi].name:''} · ${e.rest?'':label(midiName(e.midi))+' · '}${tn}${e.rest?'쉼표':'음표'}`;
- $('#fRest').disabled=e.rest;$('#fNote').disabled=!e.rest;$('#fAddc').disabled=e.rest;$('#modeFix').querySelectorAll('[data-f=up],[data-f=dn],[data-f=oup],[data-f=odn],[data-f=enh]').forEach(b=>b.disabled=e.rest);
+ $('#fRest').disabled=e.rest;$('#fNote').disabled=!e.rest;$('#fAddc').disabled=e.rest;$('#modeFix').querySelectorAll('[data-f=up],[data-f=dn],[data-f=oup],[data-f=odn],[data-f=enh],[data-f=stem]').forEach(b=>b.disabled=e.rest);
  let ly='',spell='';try{const el=xdoc().getElementsByTagName('note')[selGi];const pp=el&&chx(el,'pitch');if(pp)spell=nameOf(chx(pp,'step').textContent.trim(),Math.round(+((chx(pp,'alter')||{}).textContent||0)),+chx(pp,'octave').textContent);const l=el&&chx(el,'lyric');const t=l&&chx(l,'text');if(t)ly=t.textContent}catch(_){}$('#lyIn').value=ly;$('#lyIn').disabled=e.rest;if(spell&&!e.rest){const bt2=score.tracks.filter(t=>!/ · \d성부$/.test(t.name));const TN2={4:'온',3:'점2분',2:'2분',1.5:'점4분',1:'4분',0.75:'점8분',0.5:'8분',0.375:'점16분',0.25:'16분',0.125:'32분'};$('#selInfo').textContent=`${score.measures[e.m]?score.measures[e.m].n:''}마디 · ${bt2[e.pi]?bt2[e.pi].name:''} · ${label(spell)} · ${TN2[Math.round(e.d*1000)/1000]||(+e.d.toFixed(2)+'박 ')}음표`}}
 function locate(gi){const e=score&&score.ix&&score.ix.find(x=>x.gi==gi);if(!e||!osmd)return null;let res=null;const isR=n=>{const sn=n.sourceNote;return!sn||(sn.isRest&&sn.isRest())};
  try{const ml=osmd.GraphicSheet.MeasureList[e.m]||[];ml.forEach(gm=>{if(!gm)return;let pi=-1;try{pi=osmd.Sheet.Instruments.indexOf(gm.ParentStaff.ParentInstrument)}catch(_){}if(pi!=e.pi)return;
@@ -713,6 +715,11 @@ function doFix(f,qv){if(!score||!score.xml)return;
  else if(f=='enh'){if(isRest)return;const p0=chx(el,'pitch');const cs=chx(p0,'step').textContent.trim(),ca=Math.round(+((chx(p0,'alter')||{}).textContent||0));const md=midiOf(el),pc=((md%12)+12)%12;
   const cands=[];for(const al of [0,1,-1])for(const st of 'CDEFGAB'){if((((STEP[st]+al)%12)+12)%12==pc)cands.push([st,al])}const ci=cands.findIndex(c=>c[0]==cs&&c[1]==ca);const nx=cands[(ci+1)%cands.length];if(!nx||(nx[0]==cs&&nx[1]==ca)){fmsg('다른 이름이 없는 음이에요');return}
   pieces().forEach(x=>{const m2=midiOf(x);const p=chx(x,'pitch');while(p.firstChild)p.removeChild(p.firstChild);p.appendChild(mk(doc,'step',nx[0]));if(nx[1])p.appendChild(mk(doc,'alter',nx[1]));p.appendChild(mk(doc,'octave',Math.floor((m2-STEP[nx[0]]-nx[1])/12)-1));const ac2=chx(x,'accidental');if(ac2)ac2.remove()});msg='음 이름을 바꿨어요'}
+ else if(f=='stem'){if(isRest)return;const evs=measureEvents(E.head.parentNode).filter(x=>x.voice==E.voice&&x.staff==E.staff);let i=evs.findIndex(x=>x.head===E.head),a=i,b=i;if(i<0)return;
+  const bm=ev=>{const x=[...ev.head.children].find(c=>c.tagName=='beam'&&(c.getAttribute('number')||'1')=='1');return x?x.textContent.trim():''};
+  if(bm(E)&&bm(E)!='begin'){while(a>0&&bm(evs[a])!='begin')a--}if(bm(E)&&bm(E)!='end'){while(b<evs.length-1&&bm(evs[b])!='end')b++}
+  evs.slice(a,b+1).forEach(ev=>ev.members.forEach(x=>{let st=chx(x,'stem');if(qv=='auto'){if(st)st.remove();return}if(!st){st=mk(doc,'stem');const ref=['notehead','staff','beam','notations','lyric'].map(t=>chx(x,t)).find(Boolean);ref?x.insertBefore(st,ref):x.appendChild(st)}st.textContent=qv}));
+  msg=qv=='auto'?'기둥 방향을 자동으로 돌렸어요':qv=='up'?'기둥을 위로 바꿨어요':'기둥을 아래로 바꿨어요'}
  else if(f=='len'){const r=changeLen(E,+qv,doc);if(r){fmsg(r);return}msg='길이를 바꿨어요'}
  else if(f=='dot'){const div=divAt(E.head),cq=E.dur/div,hd=!!chx(E.head,'dot');const r=changeLen(E,hd?cq/1.5:cq*1.5,doc);if(r){fmsg(r);return}msg=hd?'점을 뺐어요':'점을 붙였어요'}
  else if(f=='rest'){if(isRest)return;if(chx(el,'chord')){fmsg('화음 안의 음은 "이 음 삭제(화음)"를 쓰세요');return}E.members.slice(1).forEach(x=>x.remove());toRest(el);msg='쉼표로 바꿨어요'}
