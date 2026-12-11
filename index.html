@@ -72,7 +72,16 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 .zoom button{min-width:44px;padding:0;background:rgba(255,255,255,.9)}
 .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--soft);padding:20px;font-size:15px}
 </style>
-<div class="rollbox" id="rollbox">
+<div class="vt" role="tablist"><button id="vSheet" aria-selected="true">악보</button><button id="vRoll" aria-selected="false">음 막대</button></div>
+<style>
+.vt{display:flex;gap:6px;margin-top:10px}.vt button{flex:1;min-height:40px}.vt button[aria-selected=true]{background:var(--acc2);border-color:var(--acc);font-weight:500}
+.sheetbox{position:relative;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:16px;height:min(60vh,560px);min-height:300px;overflow:auto;-webkit-overflow-scrolling:touch}
+#sheet{position:relative;min-height:100%}
+.sheetmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:15px;text-align:center;padding:20px;pointer-events:none}
+.szoom{position:sticky;bottom:8px;float:right;margin:-52px 8px 0 0;display:flex;gap:6px;z-index:5}.szoom button{min-width:44px;padding:0;background:rgba(255,255,255,.92)}
+</style>
+<div class="sheetbox" id="sheetbox"><div id="sheet"></div><div class="sheetmsg" id="sheetmsg">악보를 불러오면 여기에 그려져요</div><div class="szoom"><button id="szo" aria-label="악보 축소">－</button><button id="szi" aria-label="악보 확대">＋</button></div></div>
+<div class="rollbox" id="rollbox" hidden>
   <canvas id="roll"></canvas>
   <div class="empty" id="empty">MusicXML 또는 MIDI 악보를 불러오면 여기에 음이 그려져요</div>
   <div class="zoom"><button id="zo" aria-label="축소">－</button><button id="zi" aria-label="확대">＋</button></div>
@@ -172,7 +181,7 @@ function parseMusicXML(text,fname){
  const q=(el,s)=>el.querySelector(s),txt=(el,s)=>{const x=el.querySelector(s);return x?x.textContent.trim():''};
  const title=txt(doc,'work > work-title')||txt(doc,'movement-title')||fname.replace(/\.[^.]+$/,'');
  const pname={};doc.querySelectorAll('part-list > score-part').forEach(sp=>pname[sp.id]=txt(sp,'part-name')||sp.id);
- let bpm=0;const snd=doc.querySelector('sound[tempo]');if(snd)bpm=Math.round(+snd.getAttribute('tempo'));
+ let bpm=0;const fifths=+(txt(doc,'key > fifths')||0);const snd=doc.querySelector('sound[tempo]');if(snd)bpm=Math.round(+snd.getAttribute('tempo'));
  const parts=[...doc.querySelectorAll('score-partwise > part')];
  const perPart=parts.map(part=>{let div=1;const ms=[];
   for(const m of part.querySelectorAll(':scope > measure')){let pos=0,max=0,last=0;const notes=[];
@@ -196,7 +205,7 @@ function parseMusicXML(text,fname){
   const nm=pname[part.id]||('Part '+(pi+1));const keys=Object.keys(byV).sort();
   tracks.push({name:nm,notes:all});
   if(keys.length>1)keys.forEach((k,ki)=>tracks.push({name:nm+' · '+(ki+1)+'성부',notes:byV[k].map(n=>({...n}))}))});
- return{title,bpm,measures,tracks};
+ return{title,bpm,measures,tracks,fifths};
 }
 
 // ---------- MIDI ----------
@@ -230,7 +239,7 @@ function parseMIDI(buf,fname){
  const sig=m=>tracks.map(tr=>tr.notes.filter(n=>n.t>=m.start-1e-6&&n.t<m.start+m.len-1e-6).map(n=>(n.t-m.start).toFixed(3)+':'+n.d.toFixed(3)+':'+n.midi).join(',')).join('|');
  let num=0,prevSig=null,prevRep=false;measures.forEach((m,j)=>{const sg=sig(m);const rep=j>0&&!prevRep&&sg==prevSig&&m.len==measures[j-1].len&&sg.length>3;if(rep){m.n=num+'′'}else{num++;m.n=String(num)}prevSig=sg;prevRep=rep});
  let bpm=0;if(tempos.length){tempos.sort((a,b)=>a.t-b.t);const w={};tempos.forEach((tp,j)=>{const nx=j+1<tempos.length?tempos[j+1].t:endT*div;const b=Math.round(6e7/tp.us);w[b]=(w[b]||0)+(nx-tp.t)});bpm=+Object.keys(w).sort((a,b)=>w[b]-w[a])[0];if(bpm>160||bpm<30)bpm=0}
- return{title:fname.replace(/\.midi?$/i,'').replace(/_\d{10,}$/,'').replace(/_+/g,' ').trim(),bpm,measures,tracks};
+ return{fifths:sf,title:fname.replace(/\.midi?$/i,'').replace(/_\d{10,}$/,'').replace(/_+/g,' ').trim(),bpm,measures,tracks};
 }
 
 // ---------- 상태 ----------
@@ -262,7 +271,7 @@ function buildLine(){
   tr.notes.forEach(n=>{if(n.t<m.start-1e-6||n.t>end)return;const L=n.snd.length;const want=sg.pk=='b'?L-1:Math.min(+sg.pk,L-1);if(n.snd.indexOf(n.midi)!=want)return;
    const dup=pick.find(o=>Math.abs(o.t-n.t)<1e-6&&o.midi==n.midi);if(dup){if(sg.pk=='b'?n.d<dup.d:n.d>dup.d)pick[pick.indexOf(dup)]=n;return}pick.push(n)});
   out.push(...pick)});
- line=out.sort((a,b)=>a.t-b.t);lineSet=new Set(line);draw();
+ line=out.sort((a,b)=>a.t-b.t);lineSet=new Set(line);draw();sheetLater();
 }
 function renderLines(){
  $('#lineSel').innerHTML=lines.map((l,i)=>`<option value="${i}">${esc(l.name)}</option>`).join('');$('#lineSel').value=cur;
@@ -281,7 +290,7 @@ $('#lineNew').onclick=()=>{if(!score)return;lines.push({name:'새 선율 '+(line
 $('#lineRen').onclick=()=>{if(!score)return;$('#renBox').hidden=!$('#renBox').hidden;$('#renIn').value=lines[cur].name};
 $('#renOk').onclick=()=>{const v=$('#renIn').value.trim();if(v){lines[cur].name=v;saveLines();renderLines()}$('#renBox').hidden=true};
 $('#lineDel').onclick=()=>{if(!score||lines.length<2)return;lines.splice(cur,1);cur=0;saveLines();renderLines()};
-$('#trks').addEventListener('change',e=>{incl[+e.target.dataset.i]=e.target.checked});
+$('#trks').addEventListener('change',e=>{incl[+e.target.dataset.i]=e.target.checked;sheetLater()});
 document.querySelectorAll('input[name=nm]').forEach(r=>r.onchange=()=>{nameMode=r.value;store.set('pp_nm',nameMode);draw()});
 for(const[b,p,o]of[['#t1','#p1','#p2'],['#t2','#p2','#p1']])$(b).onclick=()=>{$(p).hidden=false;$(o).hidden=true;$('#t1').setAttribute('aria-selected',b=='#t1');$('#t2').setAttribute('aria-selected',b=='#t2')};
 
@@ -345,13 +354,13 @@ function schedule(withCount){
  timers.push(setTimeout(()=>{if(!playing)return;if($('#loop').checked){trail=[];schedule(false)}else stop()},endMs));
 }
 function play(){if(!score)return;ensureAudio();bus=ac.createGain();bus.connect(ac.destination);playing=true;trail=[];$('#play').textContent='■ 정지';schedule($('#cnt').checked);loopUI()}
-function stop(){playing=false;timers.forEach(clearTimeout);timers=[];if(bus){const b=bus;b.gain.setTargetAtTime(0,ac.currentTime,.02);setTimeout(()=>b.disconnect(),200)}bus=null;playQ=null;cancelAnimationFrame(raf);$('#play').textContent='▶ 재생';draw()}
+function stop(){playing=false;try{osmd&&osmd.cursor&&osmd.cursor.hide()}catch(e){}timers.forEach(clearTimeout);timers=[];if(bus){const b=bus;b.gain.setTargetAtTime(0,ac.currentTime,.02);setTimeout(()=>b.disconnect(),200)}bus=null;playQ=null;cancelAnimationFrame(raf);$('#play').textContent='▶ 재생';draw()}
 $('#play').onclick=()=>playing?stop():play();
 $('#tempo').oninput=e=>{$('#bpmv').textContent='♩='+e.target.value};
 $('#tempo').onchange=()=>{if(playing){stop();play()}};
 function loopUI(){if(!playing)return;const q=fromQ+(ac.currentTime-t0)*bpm()/60;playQ=q>=fromQ?q:null;
  if(playQ!=null){const vis=(W-GUT)/view.ppq;if(playQ<view.x||playQ>view.x+vis*.6)view.x=Math.max(0,playQ-vis*.25);const n=line.find(n=>playQ>=n.t&&playQ<n.t+n.d);if(n!==target){target=n||null;showTarget(target)}}
- draw();raf=requestAnimationFrame(loopUI)}
+ if(view.mode=='sheet')syncCursor(playQ);else draw();raf=requestAnimationFrame(loopUI)}
 function showTarget(n){$('#tgt').firstChild.textContent=n?label(n.name):'–'}
 
 // ---------- 마이크 음정 ----------
@@ -379,6 +388,66 @@ function listen(){if(!micOn)return;an.getFloatTimeDomainData(buf);const f=yin(bu
  else{$('#needle').style.opacity=.25}
  if(!playing)draw();requestAnimationFrame(listen)}
 
+// ---------- 오선 악보 (OpenSheetMusicDisplay) ----------
+let osmd=null,osmdLoading=null,sheetTimer=0,sheetZoom=0;
+view.mode=store.get('pp_view')||'sheet';
+function setView(m){view.mode=m;store.set('pp_view',m);$('#sheetbox').hidden=m!='sheet';$('#rollbox').hidden=m=='sheet';$('#vSheet').setAttribute('aria-selected',m=='sheet');$('#vRoll').setAttribute('aria-selected',m!='sheet');if(m=='sheet')renderSheet();else resize()}
+$('#vSheet').onclick=()=>setView('sheet');$('#vRoll').onclick=()=>setView('roll');
+function loadOSMD(){if(window.opensheetmusicdisplay)return Promise.resolve();if(osmdLoading)return osmdLoading;
+ osmdLoading=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.2/build/opensheetmusicdisplay.min.js';sc.onload=res;sc.onerror=()=>{osmdLoading=null;rej(new Error('load'))};document.head.appendChild(sc)});return osmdLoading}
+function sheetLater(){clearTimeout(sheetTimer);sheetTimer=setTimeout(()=>{if(view.mode=='sheet')renderSheet()},250)}
+const U=12; // 4분음표 = 12
+const PLAIN=[[48,'whole',0],[36,'half',1],[24,'half',0],[18,'quarter',1],[12,'quarter',0],[9,'eighth',1],[6,'eighth',0],[3,'16th',0]],TRIP=[[16,'half'],[8,'quarter'],[4,'eighth'],[2,'16th']];
+function pieces(L){const out=[];let g=0;while(L>0&&g++<40){let v=null;if(L%3==0){v=PLAIN.find(x=>x[0]<=L)}else{const t=TRIP.find(x=>x[0]<=L);if(t)v=[t[0],t[1],0,1]}if(!v)break;out.push(v);L-=v[0]}return out}
+function xmlPitch(name){const m=/^([A-G])(#{1,2}|b{1,2})?(-?\d)$/.exec(name);const al=m[2]?(m[2][0]=='#'?1:-1)*m[2].length:0;return`<pitch><step>${m[1]}</step>${al?`<alter>${al}</alter>`:''}<octave>${m[3]}</octave></pitch>`}
+function toXML(){
+ const M=score.measures,mS=M.map(m=>Math.round(m.start*U)),mE=M.map(m=>Math.round((m.start+m.len)*U));
+ const parts=score.tracks.map((t,i)=>({t,i})).filter(o=>incl[o.i]);
+ let pl='',body='';
+ parts.forEach((o,pi)=>{const tr=o.t,id='P'+(pi+1);
+  const ab=(tr.name.match(/^(소프라노|알토|테너|베이스|바리톤)/)||[])[1];pl+=`<score-part id="${id}"><part-name>${esc(tr.name)}</part-name><part-abbreviation>${esc(ab?ab[0]:tr.name.slice(0,2))}</part-abbreviation></score-part>`;
+  const avg=tr.notes.reduce((a,n)=>a+n.midi,0)/Math.max(1,tr.notes.length);
+  const clef=/베이스|bass|바리톤/i.test(tr.name)||avg<53?'<clef><sign>F</sign><line>4</line></clef>':(/테너|tenor/i.test(tr.name)||avg<60)?'<clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>':'<clef><sign>G</sign><line>2</line></clef>';
+  const ons=[...new Set(tr.notes.map(n=>Math.round(n.t*U)))].sort((a,b)=>a-b);
+  const ev=tr.notes.map(n=>{const s=Math.round(n.t*U);let e=(n.t+n.d)*U;const nx=ons.find(x=>x>s);if(nx!=null&&Math.abs(e-nx)<2.5)e=nx;else{const r3=Math.round(e/3)*3,r4=Math.round(e/4)*4;e=Math.abs(r3-e)<=Math.abs(r4-e)?r3:r4}if(e<=s)e=s+3;return{s,e,n}}).sort((a,b)=>a.s-b.s||b.n.midi-a.n.midi);
+  const voices=[];ev.forEach(x=>{let v=voices.find(v=>{const l=v.ev[v.ev.length-1];return l&&l.s==x.s&&l.e==x.e});if(v){v.ev[v.ev.length-1].ns.push(x.n);return}
+   v=voices.find(v=>v.end<=x.s);if(!v){if(voices.length<4){v={end:0,ev:[]};voices.push(v)}else{v=voices.reduce((a,b)=>a.end<b.end?a:b);x.s=Math.max(x.s,v.end);if(x.e<=x.s)return}}v.ev.push({s:x.s,e:x.e,ns:[x.n]});v.end=x.e});
+  body+=`<part id="${id}">`;let lastLen=null;
+  M.forEach((m,mi)=>{const a=mS[mi],b=mE[mi],len=b-a;let x=`<measure number="${esc(String(m.n).replace('′',''))}">`;
+   if(mi==0||len!=lastLen){const q=len/U;const ts=Number.isInteger(q)?`<beats>${q}</beats><beat-type>4</beat-type>`:`<beats>${Math.round(q*2)}</beats><beat-type>8</beat-type>`;
+    x+=`<attributes>${mi==0?`<divisions>${U}</divisions><key><fifths>${score.fifths||0}</fifths></key>`:''}<time>${ts}</time>${mi==0?clef:''}</attributes>`}
+   lastLen=len;let used=0;
+   voices.forEach((v,vi)=>{const segs=v.ev.filter(e=>e.s<b&&e.e>a);if(vi>0&&!segs.length)return;
+    if(used>0)x+=`<backup><duration>${len}</duration></backup>`;used++;let pos=a;const vn=vi+1;
+    const rest=(L)=>{if(L<=0)return;if(vi>0){x+=`<forward><duration>${L}</duration></forward>`;return}pieces(L).forEach(p=>{x+=`<note><rest/><duration>${p[0]}</duration><voice>${vn}</voice><type>${p[1]}</type>${p[2]?'<dot/>':''}${p[3]?'<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>':''}</note>`})};
+    if(!segs.length){x+=`<note><rest measure="yes"/><duration>${len}</duration><voice>1</voice></note>`;return}
+    segs.forEach(e=>{const s=Math.max(e.s,a,pos),en=Math.min(e.e,b);if(en<=s)return;rest(s-pos);const ps=pieces(en-s);
+     ps.forEach((p,pk)=>{const tStop=pk>0||s>e.s,tStart=pk<ps.length-1||en<e.e;
+      e.ns.forEach((n,ci)=>{const mine=lineSet.has(n);const col=mine?' color="#1f8a2c"':'';
+       x+=`<note${col}>${ci?'<chord/>':''}${xmlPitch(n.name)}<duration>${p[0]}</duration>${tStop?'<tie type="stop"/>':''}${tStart?'<tie type="start"/>':''}<voice>${vn}</voice><type>${p[1]}</type>${p[2]?'<dot/>':''}${p[3]?'<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>':''}${vi==0&&voices.length>1&&segs.length?'<stem>up</stem>':vi>0?'<stem>down</stem>':''}${mine?'<notehead color="#1f8a2c">normal</notehead>':''}${tStop||tStart?`<notations>${tStop?'<tied type="stop"/>':''}${tStart?'<tied type="start"/>':''}</notations>`:''}</note>`})});
+     pos=en});
+    rest(b-pos)});
+   body+=x+'</measure>'});
+  body+='</part>'});
+ return`<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><part-list>${pl}</part-list>${body}</score-partwise>`;
+}
+async function renderSheet(){
+ if(!score){return}const msg=$('#sheetmsg');msg.hidden=false;msg.textContent='악보 그리는 중…';
+ try{await loadOSMD()}catch(e){msg.textContent='악보 그리기 도구를 불러오지 못했어요. 인터넷 연결을 확인하거나 "음 막대" 보기를 써 주세요.';return}
+ try{
+  if(!osmd){osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#sheet'),{autoResize:true,backend:'svg',drawTitle:false,drawSubtitle:false,drawComposer:false,drawLyricist:false,drawCredits:false,drawPartNames:true,drawPartAbbreviations:true,drawMeasureNumbers:true,followCursor:false,cursorsOptions:[{type:0,color:'#e8a10c',alpha:0.45,follow:false}]})}
+  await osmd.load(toXML());
+  if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;
+ }catch(e){msg.hidden=false;msg.textContent='이 악보는 오선으로 그리지 못했어요. "음 막대" 보기를 써 주세요.';console.error(e)}
+}
+$('#szi').onclick=()=>{if(!osmd)return;sheetZoom=Math.min(1.6,(sheetZoom||0.7)*1.2);osmd.zoom=sheetZoom;osmd.render()};
+$('#szo').onclick=()=>{if(!osmd)return;sheetZoom=Math.max(0.35,(sheetZoom||0.7)/1.2);osmd.zoom=sheetZoom;osmd.render()};
+window.ppDebug={toXML:()=>toXML()};
+function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.cursor;
+ try{if(c.hidden)c.show();let it=c.iterator;if(it.currentTimeStamp.RealValue*4>q+1e-3){c.reset();it=c.iterator}
+  let g=0;while(!c.iterator.EndReached&&g++<400){const cl=c.iterator.clone();cl.moveToNext();if(cl.EndReached||cl.currentTimeStamp.RealValue*4>q+1e-3)break;c.next()}
+  const el=c.cursorElement,box=$('#sheetbox');if(el){const top=el.offsetTop,h=el.offsetHeight||60;if(top<box.scrollTop+10||top+h>box.scrollTop+box.clientHeight-10)box.scrollTop=Math.max(0,top-box.clientHeight*0.2)}}catch(e){}}
+
 // ---------- 파일 ----------
 $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();
  try{let sc;if(/\.midi?$/i.test(f.name)){sc=parseMIDI(await f.arrayBuffer(),f.name)}else{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
@@ -386,7 +455,7 @@ $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();
  catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.musicxml, .xml, .mxl) 또는 MIDI(.mid) 파일인지 확인해 주세요'}
  e.target.value=''};
 
-nameMode=store.get('pp_nm')||'doremi';document.querySelectorAll('input[name=nm]').forEach(r=>r.checked=r.value==nameMode);
+setView(view.mode);nameMode=store.get('pp_nm')||'doremi';document.querySelectorAll('input[name=nm]').forEach(r=>r.checked=r.value==nameMode);
 {const sv=store.get('pp_score');if(sv)loadScore(sv)}
 }
 </script>
