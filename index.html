@@ -77,10 +77,12 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 .vt{display:flex;gap:6px;margin-top:10px}.vt button{flex:1;min-height:40px}.vt button[aria-selected=true]{background:var(--acc2);border-color:var(--acc);font-weight:500}
 .sheetbox{position:relative;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:16px;height:min(60vh,560px);min-height:300px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
 #sheet{position:relative;min-height:100%;cursor:pointer}
+.sheetbox.pin{position:sticky;top:0;z-index:30;height:min(46vh,430px);min-height:220px;box-shadow:0 6px 18px rgba(40,70,30,.18)}
+.pinbar{display:none}.sheetbox.pin .pinbar{display:block;position:sticky;top:0;z-index:6;background:rgba(234,246,217,.95);font-size:13px;padding:6px 10px;border-bottom:1px solid var(--line)}
 .sheetmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:15px;text-align:center;padding:20px;pointer-events:none}
 .szoom{position:sticky;bottom:8px;float:right;margin:-52px 8px 0 0;display:flex;gap:6px;z-index:5}.szoom button{min-width:44px;padding:0;background:rgba(255,255,255,.92)}
 </style>
-<div class="sheetbox" id="sheetbox"><div id="sheet"></div><div class="sheetmsg" id="sheetmsg">악보를 불러오면 여기에 그려져요</div><div class="szoom"><button id="szo" aria-label="악보 축소">－</button><button id="szi" aria-label="악보 확대">＋</button></div></div>
+<div class="sheetbox" id="sheetbox"><div class="pinbar" id="pinbar">선율 정하는 중 · 악보가 위에 고정돼요</div><div id="sheet"></div><div class="sheetmsg" id="sheetmsg">악보를 불러오면 여기에 그려져요</div><div class="szoom"><button id="szo" aria-label="악보 축소">－</button><button id="szi" aria-label="악보 확대">＋</button></div></div>
 <div class="rollbox" id="rollbox" hidden>
   <canvas id="roll"></canvas>
   <div class="empty" id="empty">MusicXML 또는 MIDI 악보를 불러오면 여기에 음이 그려져요</div>
@@ -283,9 +285,9 @@ function renderLines(){
  $('#segs').querySelectorAll('.seg').forEach(row=>{const s=lines[cur].segs[+row.dataset.i];row.querySelectorAll('select').forEach(el=>el.value=String(s[el.dataset.k]))});
  buildLine();
 }
-$('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b')setTimeout(()=>showMeasure(+e.target.value),350);const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
+$('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b'||k=='tr'||k=='pk'){const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=k=='b'?+e.target.value:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
 $('#segs').addEventListener('click',e=>{if(!e.target.classList.contains('x'))return;const segs=lines[cur].segs;if(segs.length<2)return;segs.splice(+e.target.closest('.seg').dataset.i,1);saveLines();renderLines()});
-$('#segAdd').onclick=()=>{if(!score)return;const a=+$('#la').value,b=+$('#lb').value;lines[cur].segs.push({a,b,tr:Math.min(1,score.tracks.length-1),pk:'0'});saveLines();renderLines()};
+$('#segAdd').onclick=()=>{if(!score)return;const a=+$('#la').value,b=+$('#lb').value;lines[cur].segs.push({a,b,tr:Math.min(1,score.tracks.length-1),pk:'0'});pendingShow=Math.min(a,b);pin(true);saveLines();renderLines()};
 $('#lineSel').onchange=e=>{cur=+e.target.value;saveLines();renderLines()};
 $('#lineNew').onclick=()=>{if(!score)return;lines.push({name:'새 선율 '+(lines.length+1),segs:JSON.parse(JSON.stringify(lines[cur].segs))});cur=lines.length-1;saveLines();renderLines();$('#renBox').hidden=false;$('#renIn').value=lines[cur].name;$('#renIn').focus()};
 $('#lineRen').onclick=()=>{if(!score)return;$('#renBox').hidden=!$('#renBox').hidden;$('#renIn').value=lines[cur].name};
@@ -396,7 +398,7 @@ function listen(){if(!micOn)return;an.getFloatTimeDomainData(buf);const f=yin(bu
  if(!playing)draw();requestAnimationFrame(listen)}
 
 // ---------- 오선 악보 (OpenSheetMusicDisplay) ----------
-let osmd=null,osmdLoading=null,sheetTimer=0,sheetZoom=0;
+let osmd=null,osmdLoading=null,sheetTimer=0,sheetZoom=0,pendingShow=null;
 view.mode=store.get('pp_view')||'sheet';
 function setView(m){view.mode=m;store.set('pp_view',m);$('#sheetbox').hidden=m!='sheet';$('#rollbox').hidden=m=='sheet';$('#vSheet').setAttribute('aria-selected',m=='sheet');$('#vRoll').setAttribute('aria-selected',m!='sheet');if(m=='sheet')renderSheet();else resize()}
 $('#vSheet').onclick=()=>setView('sheet');$('#vRoll').onclick=()=>setView('roll');
@@ -450,7 +452,7 @@ async function renderSheet(){
  try{
   if(!osmd){osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#sheet'),{autoResize:true,backend:'svg',drawTitle:false,drawSubtitle:false,drawComposer:false,drawLyricist:false,drawCredits:false,drawPartNames:true,drawPartAbbreviations:true,drawMeasureNumbers:true,followCursor:false,cursorsOptions:[{type:0,color:'#e8a10c',alpha:0.45,follow:false}]})}
   await osmd.load(score.xml?colorXML():toXML());
-  if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;
+  if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;if(pendingShow!=null){const ps=pendingShow;pendingShow=null;requestAnimationFrame(()=>showMeasure(ps))}
  }catch(e){msg.hidden=false;msg.textContent='이 악보는 오선으로 그리지 못했어요. "음 막대" 보기를 써 주세요.';console.error(e)}
 }
 $('#szi').onclick=()=>{if(!osmd)return;sheetZoom=Math.min(1.6,(sheetZoom||0.7)*1.2);osmd.zoom=sheetZoom;osmd.render()};
@@ -470,6 +472,12 @@ $('#sheet').addEventListener('click',ev=>{if(!osmd||!score)return;const o=svgOff
  if(!best)return;let q=score.measures[best.mi]?score.measures[best.mi].start:0;
  try{let bx=-1e9;best.gm.staffEntries.forEach(se=>{const x=best.ax+se.PositionAndShape.RelativePosition.x;if(x<=ux+1.2&&x>bx){bx=x;q=se.getAbsoluteTimestamp().RealValue*4}})}catch(e){}
  seek(q);syncCursor(q)});
+
+function pin(on){if(view.mode!='sheet'&&on)return;$('#sheetbox').classList.toggle('pin',!!on)}
+document.addEventListener('pointerdown',e=>{if(e.target.closest('#p1'))pin(true);else if(!e.target.closest('#sheetbox'))pin(false)},true);
+$('#p1').addEventListener('focusin',()=>pin(true));
+$('#t2').addEventListener('click',()=>pin(false));
+$('#segs').addEventListener('focusin',e=>{const r=e.target.closest('.seg');if(!r||!score)return;const sg=lines[cur].segs[+r.dataset.i];if(sg&&e.target.dataset.k=='b')showMeasure(sg.b);else if(sg)showMeasure(Math.min(sg.a,sg.b))});
 window.ppDebug={emitted:()=>emitted,toXML:()=>toXML(),st:()=>({line,score,lines,cur}),set:(segs)=>{lines[cur].segs=segs;renderLines()}};
 function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.cursor;
  try{if(c.hidden)c.show();let it=c.iterator;if(it.currentTimeStamp.RealValue*4>q+1e-3){c.reset();it=c.iterator}
