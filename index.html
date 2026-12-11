@@ -69,7 +69,7 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 #play{min-width:110px}
 </style>
 <div class="bar">
-  <button id="play" class="pri">▶ 재생</button><button id="rew" aria-label="구간 처음으로">⏮</button>
+  <button id="play" class="pri">▶ 재생</button><button id="rew" aria-label="구간 처음으로">⏮</button><span id="sndst" style="font-size:13px;color:var(--soft)"></span>
   <div class="grow"><span style="font-size:14px">템포</span><input id="tempo" type="range" min="30" max="160" value="72"><span class="bpm" id="bpmv">♩=72</span></div>
   <div class="rng">마디 <select id="la" aria-label="시작 마디"></select>~<select id="lb" aria-label="끝 마디"></select></div>
   <label class="chk"><input type="checkbox" id="loop" checked>반복</label>
@@ -147,6 +147,7 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
 .seg button{padding:0;color:var(--bad)}
 @media(max-width:560px){.seg{grid-template-columns:1fr 1fr 44px}.seg .ms{grid-column:1/3}.seg .x{grid-row:1;grid-column:3}}
 .share{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.ord{display:grid;grid-template-columns:1fr 44px 44px auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.ord button{padding:0}.ord button:disabled{opacity:.3}
 </style>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
@@ -160,6 +161,11 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
   <div id="segs"></div>
   <div class="row" style="margin-top:8px"><button id="segAdd">＋ 구간 추가</button></div>
   <p class="hint">아래에 있는 구간이 위 구간보다 우선해요. 마디를 고르면 위 악보가 그 마디로 이동해요. 예: 첫 줄 "1~73마디 · 소프라노 · 위 음", 둘째 줄 "21~22마디 · 알토 · 위 음".</p>
+  <h3>음표 하나씩 고치기</h3>
+  <p class="hint" style="margin-top:0">편집 창이 열려 있을 때 위 악보의 음표를 누르면, 그 음을 지금 선율에 넣거나 빼요. 넣은 음은 초록색이 되고, 뺀 음은 검은색으로 돌아가요. 박마다 화음이 갈라지는 곳(예: 62마디)은 구간으로 큰 틀을 정한 다음 음표를 눌러 고치세요. <b id="ovn"></b></p>
+  <div class="row" style="margin-top:6px"><button id="ovClr" hidden>이 선율의 개별 수정 모두 지우기</button></div>
+  <h3>파트 버튼 순서</h3>
+  <div id="order"></div>
   <div class="share">
    <h3 style="margin-top:0">학생에게 보내기</h3>
    <p class="hint" style="margin-top:0">악보와 지금까지 만든 선율을 파일 하나로 저장해요. 학생이 이 파일을 "악보 불러오기"로 열면 파트 버튼에 선율이 그대로 나와요.</p>
@@ -264,12 +270,12 @@ function parseMIDI(buf,fname){
 }
 
 // ---------- 상태 ----------
-let score=null,lines=null,cur=0,line=[],lineSet=new Set(),incl=[];
+let score=null,lines=null,cur=0,line=[],lineSet=new Set(),lineKeys=new Set(),incl=[],renderedTracks=[];
 const view={ppq:56,x:0};
 function key(){return 'pp_lines:'+score.title}
 function saveLines(){store.set(key(),{lines,cur,curName:lines[cur]&&lines[cur].name})}
 function loadScore(sc){
- score=sc;score.tracks.forEach(t=>t.name=koName(t.name));if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
+ score=sc;score.tracks.forEach(t=>t.name=koName(t.name));{const baseOf=score.tracks.map((t,i)=>{const m=/^(.*) · \d성부$/.exec(t.name);if(!m)return i;const j=score.tracks.findIndex(x=>x.name==m[1]);return j>=0?j:i});score.tracks.forEach((t,i)=>t.notes.forEach(n=>n.k=baseOf[i]+':'+n.t.toFixed(3)+':'+n.midi))}if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
  score.tracks.forEach(t=>t.notes.forEach(n=>{n.snd=[...new Set(t.notes.filter(o=>o.t<=n.t+1e-6&&o.t+o.d>n.t+1e-6).map(o=>o.midi))].sort((a,b)=>b-a)}));
  const sv=store.get(key());const last=score.measures.length-1;
  let L=(sv&&sv.lines||[]).filter(l=>!(l.name=='기본 선율'&&l.segs.length==1&&l.segs[0].tr==0&&l.segs[0].pk=='0'&&l.segs[0].a==0));
@@ -282,7 +288,7 @@ function loadScore(sc){
  const opts=score.measures.map((m,i)=>`<option value="${i}">${esc(m.n)}</option>`).join('');
  $('#la').innerHTML=opts;$('#lb').innerHTML=opts;$('#la').value=0;$('#lb').value=last;
  $('#trks').innerHTML=score.tracks.map((t,i)=>`<label class="chk"><input type="checkbox" data-i="${i}" ${incl[i]?'checked':''}><span class="dot" style="background:${COLORS[i%COLORS.length]}"></span>${esc(t.name)}</label>`).join('');
- view.x=0;renderLines();
+ view.x=0;renderLines();setTimeout(()=>{try{if(ac)prepSounds()}catch(_){}},500);
 }
 const KO={soprano:'소프라노','mezzo-soprano':'메조소프라노',mezzo:'메조',alto:'알토',contralto:'알토',tenor:'테너',baritone:'바리톤',bass:'베이스',voice:'성부'};
 function koName(n){const k=n.toLowerCase();for(const e of Object.keys(KO).sort((a,b)=>b.length-a.length))if(k.startsWith(e))return KO[e]+n.slice(e.length);return n}
@@ -297,7 +303,9 @@ function buildLine(){
   tr.notes.forEach(n=>{if(n.t<m.start-1e-6||n.t>end)return;const L=n.snd.length;const want=sg.pk=='b'?L-1:Math.min(+sg.pk,L-1);if(n.snd.indexOf(n.midi)!=want)return;
    const dup=pick.find(o=>Math.abs(o.t-n.t)<1e-6&&o.midi==n.midi);if(dup){if(sg.pk=='b'?n.d<dup.d:n.d>dup.d)pick[pick.indexOf(dup)]=n;return}pick.push(n)});
   out.push(...pick)});
- line=out.sort((a,b)=>a.t-b.t);lineSet=new Set(line);draw();sheetLater();
+ const LL=lines[cur],del=new Set(LL.del||[]);const res=out.filter(n=>!del.has(n.k));const have=new Set(res.map(n=>n.k));
+ (LL.add||[]).forEach(k=>{if(have.has(k))return;const bi=+k.split(':')[0];const n=((score.tracks[bi]||{}).notes||[]).find(x=>x.k==k);if(n){res.push(n);have.add(k)}});
+ line=res.sort((a,b)=>a.t-b.t);lineSet=new Set(line);lineKeys=have;draw();sheetLater();
 }
 function renderLines(){
  $('#lineSel').innerHTML=lines.map((l,i)=>`<option value="${i}">${esc(l.name)}</option>`).join('');$('#lineSel').value=cur;
@@ -308,7 +316,23 @@ function renderLines(){
  $('#segs').querySelectorAll('.seg').forEach(row=>{const s=lines[cur].segs[+row.dataset.i];row.querySelectorAll('select').forEach(el=>el.value=String(s[el.dataset.k]))});
  buildLine();renderParts();
 }
-function renderParts(){$('#parts').innerHTML=lines.map((l,i)=>`<button aria-pressed="${i==cur}" data-i="${i}">${esc(l.name)}</button>`).join('');const on=$('#parts [aria-pressed=true]');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'})}
+function renderParts(){$('#parts').innerHTML=lines.map((l,i)=>l.hidden?'':`<button aria-pressed="${i==cur}" data-i="${i}">${esc(l.name)}</button>`).join('');renderOrder();updOv();const on=$('#parts [aria-pressed=true]');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'})}
+function renderOrder(){$('#order').innerHTML=lines.map((l,i)=>`<div class="ord" data-i="${i}"><span>${esc(l.name)}</span><button data-a="up" aria-label="위로" ${i==0?'disabled':''}>↑</button><button data-a="dn" aria-label="아래로" ${i==lines.length-1?'disabled':''}>↓</button><label class="chk"><input type="checkbox" data-a="vis" ${l.hidden?'':'checked'}>보이기</label></div>`).join('')}
+function updOv(){const L=lines&&lines[cur];if(!L)return;const n=(L.add||[]).length+(L.del||[]).length;$('#ovn').textContent=n?`지금 "${L.name}"에서 ${n}개를 따로 고쳤어요.`:'';$('#ovClr').hidden=!n}
+$('#order').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const i=+b.closest('.ord').dataset.i,j=b.dataset.a=='up'?i-1:i+1;if(j<0||j>=lines.length)return;const cl=lines[cur];[lines[i],lines[j]]=[lines[j],lines[i]];cur=lines.indexOf(cl);saveLines();renderParts()});
+$('#order').addEventListener('change',e=>{if(e.target.dataset.a!='vis')return;const i=+e.target.closest('.ord').dataset.i;lines[i].hidden=!e.target.checked;if(lines.every(l=>l.hidden)){lines[i].hidden=false;e.target.checked=true}saveLines();renderParts()});
+$('#ovClr').onclick=()=>{const L=lines[cur];L.add=[];L.del=[];saveLines();buildLine();updOv()};
+function toggleNoteAt(ux,uy){if(!osmd||!score)return false;let best=null,bd=2.4;
+ try{osmd.GraphicSheet.MeasureList.forEach(ml=>ml.forEach((gm,si)=>{if(!gm)return;gm.staffEntries.forEach(se=>se.graphicalVoiceEntries.forEach(gv=>gv.notes.forEach(gn=>{const sn=gn.sourceNote;if(!sn||(sn.isRest&&sn.isRest()))return;const p=gn.PositionAndShape.AbsolutePosition;const d=Math.hypot(p.x+.6-ux,(p.y-uy)*1.4);if(d<bd){bd=d;best={gn,se,si,gm}}})))}))}catch(e){return false}
+ if(!best)return false;let pi=best.si;try{const k=osmd.Sheet.Instruments.indexOf(best.gm.ParentStaff.ParentInstrument);if(k>=0)pi=k}catch(e){}
+ const ti=renderedTracks[pi];if(ti==null)return false;let q;try{q=best.se.getAbsoluteTimestamp().RealValue*4}catch(e){return false}
+ const ys=[];best.se.graphicalVoiceEntries.forEach(g=>g.notes.forEach(n=>{const sn=n.sourceNote;if(sn&&!(sn.isRest&&sn.isRest()))ys.push(Math.round(n.PositionAndShape.AbsolutePosition.y*4)/4)}));
+ const uy2=[...new Set(ys)].sort((a,b)=>a-b),rank=uy2.indexOf(Math.round(best.gn.PositionAndShape.AbsolutePosition.y*4)/4);
+ const tn=score.tracks[ti].notes;let pool=tn.filter(n=>Math.abs(n.t-q)<.03);if(!pool.length)pool=tn.filter(n=>n.t<q+1e-3&&n.t+n.d>q+1e-3);if(!pool.length)return false;
+ const mids=[...new Set(pool.map(n=>n.midi))].sort((a,b)=>b-a);const m=mids[Math.min(Math.max(rank,0),mids.length-1)];const n=pool.find(x=>x.midi==m);
+ const L=lines[cur];L.add=L.add||[];L.del=L.del||[];
+ if(lineKeys.has(n.k)){L.add=L.add.filter(k=>k!=n.k);if(!L.del.includes(n.k))L.del.push(n.k)}else{L.del=L.del.filter(k=>k!=n.k);if(!L.add.includes(n.k))L.add.push(n.k)}
+ saveLines();buildLine();updOv();try{ensureAudio();prepSounds().then(()=>tone(n.midi,ac.currentTime+.03,.5,.4,tMe,ac.destination))}catch(e){}return true}
 $('#parts').onclick=e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;saveLines();renderLines();if(playing){pause();play(pausedQ)}};
 $('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b'||k=='tr'||k=='pk'){const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=(k=='a'||k=='b')?+e.target.value:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
 $('#segs').addEventListener('click',e=>{if(!e.target.classList.contains('x'))return;const segs=lines[cur].segs;if(segs.length<2)return;segs.splice(+e.target.closest('.seg').dataset.i,1);saveLines();renderLines()});
@@ -365,10 +389,25 @@ cv.addEventListener('pointerup',e=>{if(!drag||!score)return;const mv=drag.moved;
 let ac=null,playing=false,bus=null,timers=[],t0=0,fromQ=0,toQ=0,raf=0;
 function ensureAudio(){if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();if(ac.state=='suspended')ac.resume()}
 const bpm=()=>+$('#tempo').value;
-const TONES=[['piano','피아노'],['sine','맑은 소리'],['flute','플루트'],['organ','오르간'],['clarinet','클라리넷'],['strings','현악기'],['voice','목소리(아~)']];
-let tMe=store.get('pp_tMe')||'piano',tOth=store.get('pp_tOth')||'sine';const waves={};
+const TONES=[['piano','피아노','acoustic_grand_piano'],['choir','합창 (아~)','choir_aahs'],['voice','목소리 (우~)','voice_oohs'],['flute','플루트','flute'],['clarinet','클라리넷','clarinet'],['oboe','오보에','oboe'],['strings','현악 합주','string_ensemble_1'],['cello','첼로','cello'],['organ','오르간','church_organ'],['sine','전자음 (가벼운 소리)',null]];
+const SYN={choir:'voice',voice:'voice',oboe:'clarinet',cello:'strings'},SUST=new Set(['choir','voice','flute','clarinet','oboe','strings','cello','organ']);
+const SF='https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/',FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];const sfData={},sfBuf={},sfLoading={};
+let tMe=store.get('pp_tMe')||'piano',tOth=store.get('pp_tOth')||'choir';if(!TONES.some(t=>t[0]==tMe))tMe='piano';if(!TONES.some(t=>t[0]==tOth))tOth='choir';const waves={};
+function setSnd(m){$('#sndst').textContent=m}
+function loadSF(kind){const e=TONES.find(t=>t[0]==kind);if(!e||!e[2])return Promise.resolve(false);if(sfData[kind])return Promise.resolve(true);if(sfLoading[kind])return sfLoading[kind];
+ return sfLoading[kind]=new Promise(res=>{const sc=document.createElement('script');sc.src=SF+e[2]+'-mp3.js';sc.onload=()=>{try{sfData[kind]=window.MIDI.Soundfont[e[2]];res(!!sfData[kind])}catch(_){res(false)}};sc.onerror=()=>{sfLoading[kind]=null;res(false)};document.head.appendChild(sc)})}
+async function decodeNotes(kind,midis){const d=sfData[kind];if(!d)return;const B=sfBuf[kind]=sfBuf[kind]||{};
+ await Promise.all([...midis].map(async m=>{if(B[m])return;const uri=d[FLAT[((m%12)+12)%12]+(Math.floor(m/12)-1)];if(!uri)return;const bin=atob(uri.slice(uri.indexOf(',')+1));const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  try{B[m]=await new Promise((ok,no)=>ac.decodeAudioData(u.buffer,ok,no))}catch(_){}}))}
+async function prepSounds(){ensureAudio();if(!score)return;const all=new Set(),mine=new Set(line.map(n=>n.midi));score.tracks.forEach(t=>t.notes.forEach(n=>all.add(n.midi)));for(let m=55;m<=72;m++)mine.add(m);
+ for(const[k,set]of[[tMe,mine],[tOth,all]]){const e=TONES.find(t=>t[0]==k);if(!e||!e[2])continue;const B=sfBuf[k]||{};if([...set].every(m=>B[m]))continue;setSnd('소리 준비 중…');if(await loadSF(k))await decodeNotes(k,set)}setSnd('')}
 function pwave(name){if(waves[name])return waves[name];const h={organ:[0,1,.6,.4,.3,.2,.12,.1,.08],clarinet:[0,1,0,.55,0,.35,0,.2,0,.12]}[name];const re=new Float32Array(h.length),im=new Float32Array(h.length);h.forEach((v,i)=>im[i]=v);return waves[name]=ac.createPeriodicWave(re,im)}
 function tone(midi,when,dur,vol,kind,dest){
+ const buf=sfBuf[kind]&&sfBuf[kind][midi];
+ if(buf){const s=ac.createBufferSource(),g=ac.createGain(),sus=SUST.has(kind),end=when+dur;s.buffer=buf;if(sus&&dur>buf.duration-.4&&buf.duration>1.2){s.loop=true;s.loopStart=Math.min(.8,buf.duration*.35);s.loopEnd=buf.duration-.25}
+  const v=vol*1.7,atk=sus?.035:.004,rel=sus?.1:.22;g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(v,when+atk);g.gain.setValueAtTime(v,Math.max(when+atk,end-.02));g.gain.setTargetAtTime(0,Math.max(when+atk,end-.02),rel/3);
+  s.connect(g);g.connect(dest);s.start(when);s.stop(end+rel*2+.1);return}
+ kind=SYN[kind]||kind;
  const f=440*2**((midi-69)/12),g=ac.createGain(),end=when+dur,src=[];let chainIn=g;
  const osc=(type,fr,gain)=>{const o=ac.createOscillator();if(typeof type=='string')o.type=type;else o.setPeriodicWave(type);o.frequency.value=fr;const og=ac.createGain();og.gain.value=gain;o.connect(og);src.push(o);return{o,og}};
  const vib=(depth,rate,delay,list)=>{const l=ac.createOscillator(),lg=ac.createGain();l.frequency.value=rate;lg.gain.setValueAtTime(0,when);lg.gain.linearRampToValueAtTime(f*depth,when+delay+.2);l.connect(lg);src.push(l);list.forEach(x=>lg.connect(x.o.frequency))};
@@ -387,7 +426,7 @@ function tone(midi,when,dur,vol,kind,dest){
  g.connect(dest);src.forEach(o=>{o.start(when);o.stop(end+.3)})}
 $('#tMe').innerHTML=$('#tOth').innerHTML=TONES.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#tMe').value=tMe;$('#tOth').value=tOth;
 $('#tMe').onchange=e=>{tMe=e.target.value;store.set('pp_tMe',tMe);preview(true)};$('#tOth').onchange=e=>{tOth=e.target.value;store.set('pp_tOth',tOth);preview(false)};
-function preview(me){ensureAudio();const t=ac.currentTime+.05;if(me!==false)[60,62,64,65,67].forEach((m,i)=>tone(m,t+i*.32,.3,$('#vMe').value/100*.45||.3,tMe,ac.destination));if(me!==true){const t2=t+(me===false?0:1.8);[53,57,60,64].forEach(m=>tone(m,t2,1.2,($('#vOth').value/100*.22)||.15,tOth,ac.destination))}}
+async function preview(me){ensureAudio();await prepSounds();const t=ac.currentTime+.05;if(me!==false)[60,62,64,65,67].forEach((m,i)=>tone(m,t+i*.32,.3,$('#vMe').value/100*.45||.3,tMe,ac.destination));if(me!==true){const t2=t+(me===false?0:1.8);[53,57,60,64].forEach(m=>tone(m,t2,1.2,($('#vOth').value/100*.22)||.15,tOth,ac.destination))}}
 $('#tPrev').onclick=()=>preview();
 function click(when,acc){const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=acc?1600:1100;g.gain.setValueAtTime(.35,when);g.gain.exponentialRampToValueAtTime(.001,when+.06);o.connect(g);g.connect(bus);o.start(when);o.stop(when+.07)}
 let pausedQ=null,sQ=0;
@@ -399,11 +438,11 @@ function schedule(withCount,startQ){
  t0=st;const vMe=$('#vMe').value/100*.45,vO=$('#vOth').value/100*.22;
  const put=(n,v,me)=>{const s=Math.max(n.t,sQ),e=Math.min(n.t+n.d,toQ);if(e<=s+1e-6)return;tone(n.midi,t0+(s-sQ)*spq,(e-s)*spq,v,me?tMe:tOth,bus)};
  if(vMe>0)line.forEach(n=>put(n,vMe,true));
- if(vO>0)score.tracks.forEach((t,i)=>{if(incl[i])t.notes.forEach(n=>{if(!lineSet.has(n))put(n,vO,false)})});
+ if(vO>0)score.tracks.forEach((t,i)=>{if(incl[i])t.notes.forEach(n=>{if(!lineKeys.has(n.k))put(n,vO,false)})});
  const endMs=(t0+(toQ-sQ)*spq-ac.currentTime)*1000;
  timers.push(setTimeout(()=>{if(!playing)return;if($('#loop').checked){trail=[];schedule(false,fromQ)}else{halt();pausedQ=null;syncCursor(fromQ)}},endMs));
 }
-function play(startQ){if(!score)return;ensureAudio();if(playing)halt();bus=ac.createGain();bus.connect(ac.destination);playing=true;trail=[];$('#play').textContent='⏸ 일시정지';schedule($('#cnt').checked,startQ);loopUI()}
+async function play(startQ){if(!score)return;ensureAudio();if(playing)halt();$('#play').disabled=true;try{await prepSounds()}finally{$('#play').disabled=false}bus=ac.createGain();bus.connect(ac.destination);playing=true;trail=[];$('#play').textContent='⏸ 일시정지';schedule($('#cnt').checked,startQ);loopUI()}
 function halt(){playing=false;timers.forEach(clearTimeout);timers=[];if(bus){const b=bus;b.gain.setTargetAtTime(0,ac.currentTime,.02);setTimeout(()=>b.disconnect(),200)}bus=null;cancelAnimationFrame(raf);$('#play').textContent=pausedQ!=null?'▶ 이어서':'▶ 재생'}
 function pause(){const q=playQ;halt();pausedQ=q!=null?q:sQ;$('#play').textContent='▶ 이어서';draw()}
 function stop(){halt();pausedQ=null;try{osmd&&osmd.cursor&&osmd.cursor.hide()}catch(e){}playQ=null;$('#play').textContent='▶ 재생';draw()}
@@ -456,6 +495,7 @@ function colorXML(){const doc=new DOMParser().parseFromString(score.xml,'applica
  line.forEach(n=>(n.gi||[]).forEach(g=>{const el=all[g];if(!el)return;let nh=[...el.children].find(c=>c.tagName=='notehead');
   if(!nh){nh=doc.createElementNS(NS,'notehead');nh.textContent='normal';const before=[...el.children].find(c=>['notations','lyric','play','listen'].includes(c.tagName));before?el.insertBefore(nh,before):el.appendChild(nh)}
   nh.setAttribute('color','#1f8a2c')}));
+ [...doc.getElementsByTagName('part-name')].forEach(e=>e.textContent=koName(e.textContent.trim()));[...doc.getElementsByTagName('part-abbreviation')].forEach(e=>{const pn=e.parentNode.getElementsByTagName('part-name')[0];if(pn)e.textContent=pn.textContent.slice(0,1)});
  return new XMLSerializer().serializeToString(doc)}
 let emitted=new Set();
 function toXML(){emitted=new Set();
@@ -481,7 +521,7 @@ function toXML(){emitted=new Set();
     if(!segs.length){x+=`<note><rest measure="yes"/><duration>${len}</duration><voice>1</voice></note>`;return}
     segs.forEach(e=>{const s=Math.max(e.s,a,pos),en=Math.min(e.e,b);if(en<=s)return;rest(s-pos);const ps=pieces(en-s);
      ps.forEach((p,pk)=>{const tStop=pk>0||s>e.s,tStart=pk<ps.length-1||en<e.e;
-      e.ns.forEach((n,ci)=>{const mine=lineSet.has(n);if(mine)emitted.add(n);const col='';
+      e.ns.forEach((n,ci)=>{const mine=lineKeys.has(n.k);if(mine)emitted.add(n);const col='';
        x+=`<note${col}>${ci?'<chord/>':''}${xmlPitch(n.name)}<duration>${p[0]}</duration>${tStop?'<tie type="stop"/>':''}${tStart?'<tie type="start"/>':''}<voice>${vn}</voice><type>${p[1]}</type>${p[2]?'<dot/>':''}${p[3]?'<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>':''}${vi==0&&voices.length>1&&segs.length?'<stem>up</stem>':vi>0?'<stem>down</stem>':''}${mine?'<notehead color="#1f8a2c">normal</notehead>':''}${tStop||tStart?`<notations>${tStop?'<tied type="stop"/>':''}${tStart?'<tied type="start"/>':''}</notations>`:''}</note>`})});
      pos=en});
     rest(b-pos)});
@@ -494,6 +534,7 @@ async function renderSheet(){
  try{await loadOSMD()}catch(e){msg.textContent='악보 그리기 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
  try{
   if(!osmd){osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#sheet'),{autoResize:true,backend:'svg',drawTitle:false,drawSubtitle:false,drawComposer:false,drawLyricist:false,drawCredits:false,drawPartNames:true,drawPartAbbreviations:true,drawMeasureNumbers:true,followCursor:false,cursorsOptions:[{type:0,color:'#e8a10c',alpha:0.45,follow:false}]})}
+  renderedTracks=score.tracks.map((t,i)=>i).filter(i=>score.xml?!/ · \d성부$/.test(score.tracks[i].name):incl[i]);
   await osmd.load(score.xml?colorXML():toXML());
   if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;if(pendingShow!=null){const ps=pendingShow;pendingShow=null;requestAnimationFrame(()=>showMeasure(ps))}
  }catch(e){msg.hidden=false;msg.textContent='이 악보는 그리지 못했어요. 다른 파일(MusicXML)로 다시 불러와 주세요.';console.error(e)}
@@ -509,7 +550,7 @@ function mBox(mi){try{const ml=osmd.GraphicSheet.MeasureList[mi];if(!ml)return n
 function showMeasure(mi){if(view.mode!='sheet'||!osmd)return;const bx=mBox(mi),o=svgOff();if(!bx||!o)return;const box=$('#sheetbox');
  box.scrollTo({top:Math.max(0,o.y+bx.y-40),behavior:'smooth'});let hl=$('#mhl');if(!hl){hl=document.createElement('div');hl.id='mhl';$('#sheet').appendChild(hl)}
  hl.style.cssText=`position:absolute;left:${o.x+bx.x-4}px;top:${o.y+bx.y-14}px;width:${bx.w+8}px;height:${bx.h+28}px;background:rgba(232,161,12,.18);border:2px solid rgba(232,161,12,.7);border-radius:8px;pointer-events:none;transition:opacity .6s`;hl.style.opacity=1;clearTimeout(hl._t);hl._t=setTimeout(()=>hl.style.opacity=0,1800)}
-$('#sheet').addEventListener('click',ev=>{if(!osmd||!score)return;const o=svgOff();if(!o)return;const r=o.svg.getBoundingClientRect();const z=osmd.zoom*10,ux=(ev.clientX-r.left)/z,uy=(ev.clientY-r.top)/z;
+$('#sheet').addEventListener('click',ev=>{if(!osmd||!score)return;const o=svgOff();if(!o)return;const r=o.svg.getBoundingClientRect();const z=osmd.zoom*10,ux=(ev.clientX-r.left)/z,uy=(ev.clientY-r.top)/z;if(document.body.classList.contains('editing')){toggleNoteAt(ux,uy);return}
  let best=null,bd=1e9;try{osmd.GraphicSheet.MeasureList.forEach((ml,mi)=>ml.forEach(gm=>{if(!gm)return;const p=gm.PositionAndShape,ax=p.AbsolutePosition.x,ay=p.AbsolutePosition.y;
   if(ux<ax+p.BorderLeft-.5||ux>ax+p.BorderRight+.5)return;const dy=Math.abs(uy-(ay+2));if(dy<bd&&dy<9){bd=dy;best={gm,mi,ax}}}))}catch(e){}
  if(!best)return;let q=score.measures[best.mi]?score.measures[best.mi].start:0;
