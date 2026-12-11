@@ -7,15 +7,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#eaf6d9">
 <title>합창 음정 연습</title>
-<meta name="claude:search" content="합창 악보(MusicXML)를 불러와 성부와 디비지 음을 구간별로 골라 나만의 연습 선율을 만들고, 재생하며 마이크로 음정을 확인하는 연습 도구입니다. 연두색 바탕에 가로로 흐르는 음 막대(피아노 롤)와 음정 미터가 있습니다. 노래방 음정 바, 파트 연습기와 비슷합니다.">
+<meta name="claude:search" content="합창 악보(MusicXML·MIDI)를 오선 악보로 보여주고, 학생이 자기 파트를 골라 재생하며 마이크로 음정을 확인하는 연습 도구입니다. 선생님은 편집 메뉴에서 구간별로 부를 성부와 음을 정해 연습 파일로 보낼 수 있습니다. 연두색 바탕에 파트 버튼, 악보, 음정 미터가 있습니다.">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;500&display=swap" rel="stylesheet">
 <style>
-/* VOICE: 조용하고 맑은 연습실. IDEA: 노래방 음정 바 + 연습용 오선지
-   PICTURE: 가로로 흐르는 음 막대(피아노 롤) 위에 내 목소리 궤적
+/* VOICE: 조용하고 맑은 연습실. IDEA: 파트 연습용 악보 + 음정 미터
+   PICTURE: 내 파트 음이 초록색으로 칠해진 오선 악보
    COLOUR/TYPE: 연두 바탕, 짙은 초록 내 선율, 파스텔 성부색 / Noto Sans KR 가는 굵기
    LAYOUT: 상단 재생 → 롤 → 음정 미터 → 탭(내 선율 / 소리) */
 :root{color-scheme:light;--bg:#f3faea;--card:#ffffff;--ink:#21361c;--soft:#6c8063;--line:#d6e8c4;--acc:#2f8a3a;--acc2:#e7f5d6;--ok:#2f9e44;--mid:#e8a10c;--bad:#e03e3e}
@@ -44,8 +44,19 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 </style>
 <header class="top">
   <h1 id="ttl">합창 음정 연습<small id="sub">악보를 불러오세요</small></h1>
-  <label class="filebtn"><button class="pri" tabindex="-1">악보 불러오기</button><input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml"></label>
+  <label class="filebtn"><button class="pri" tabindex="-1">악보 불러오기</button><input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi,.json,audio/midi,audio/x-midi,application/json,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml"></label>
+  <button id="edit" aria-label="선율 편집">✏️ 편집</button>
 </header>
+
+<style>
+.parts{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
+.parts::-webkit-scrollbar{display:none}
+.parts button{flex:none;border-radius:22px;padding:0 18px;font-size:16px}
+.parts button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:500}
+.plabel{font-size:13px;color:var(--soft);margin:0 0 6px}
+</style>
+<p class="plabel">내 파트를 고르세요</p>
+<div class="parts" id="parts" role="group" aria-label="내 파트"></div>
 
 <style>
 .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px}
@@ -55,39 +66,27 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
 .rng{display:flex;align-items:center;gap:6px;font-size:14px;white-space:nowrap}
 .chk{display:flex;align-items:center;gap:6px;font-size:14px;white-space:nowrap;min-height:44px}
 .chk input{width:20px;height:20px;accent-color:var(--acc)}
-#play{min-width:88px}
+#play{min-width:110px}
 </style>
 <div class="bar">
   <button id="play" class="pri">▶ 재생</button><button id="rew" aria-label="구간 처음으로">⏮</button>
   <div class="grow"><span style="font-size:14px">템포</span><input id="tempo" type="range" min="30" max="160" value="72"><span class="bpm" id="bpmv">♩=72</span></div>
-  <div class="rng">마디 <select id="la"></select>~<select id="lb"></select></div>
+  <div class="rng">마디 <select id="la" aria-label="시작 마디"></select>~<select id="lb" aria-label="끝 마디"></select></div>
   <label class="chk"><input type="checkbox" id="loop" checked>반복</label>
   <label class="chk"><input type="checkbox" id="cnt" checked>예비박</label>
 </div>
 
 <style>
-.rollbox{position:relative;margin-top:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;height:min(48vh,420px);min-height:260px;touch-action:none}
-.rollbox canvas{position:absolute;inset:0;width:100%;height:100%}
-.zoom{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
-.zoom button{min-width:44px;padding:0;background:rgba(255,255,255,.9)}
-.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--soft);padding:20px;font-size:15px}
-</style>
-<div class="vt" role="tablist"><button id="vSheet" aria-selected="true">악보</button><button id="vRoll" aria-selected="false">음 막대</button></div>
-<style>
-.vt{display:flex;gap:6px;margin-top:10px}.vt button{flex:1;min-height:40px}.vt button[aria-selected=true]{background:var(--acc2);border-color:var(--acc);font-weight:500}
-.sheetbox{position:relative;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:16px;height:min(60vh,560px);min-height:300px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+.rollbox{display:none}
+.sheetbox{position:relative;margin-top:10px;background:#fff;border:1px solid var(--line);border-radius:16px;height:min(60vh,560px);min-height:300px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
 #sheet{position:relative;min-height:100%;cursor:pointer}
-.sheetbox.pin{position:sticky;top:0;z-index:30;height:min(46vh,430px);min-height:220px;box-shadow:0 6px 18px rgba(40,70,30,.18)}
-.pinbar{display:none}.sheetbox.pin .pinbar{display:block;position:sticky;top:0;z-index:6;background:rgba(234,246,217,.95);font-size:13px;padding:6px 10px;border-bottom:1px solid var(--line)}
 .sheetmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:15px;text-align:center;padding:20px;pointer-events:none}
 .szoom{position:sticky;bottom:8px;float:right;margin:-52px 8px 0 0;display:flex;gap:6px;z-index:5}.szoom button{min-width:44px;padding:0;background:rgba(255,255,255,.92)}
+body.editing{padding-bottom:56vh}
+body.editing .sheetbox{position:sticky;top:0;z-index:30;height:40vh;min-height:200px;box-shadow:0 6px 18px rgba(40,70,30,.18)}
 </style>
-<div class="sheetbox" id="sheetbox"><div class="pinbar" id="pinbar">선율 정하는 중 · 악보가 위에 고정돼요</div><div id="sheet"></div><div class="sheetmsg" id="sheetmsg">악보를 불러오면 여기에 그려져요</div><div class="szoom"><button id="szo" aria-label="악보 축소">－</button><button id="szi" aria-label="악보 확대">＋</button></div></div>
-<div class="rollbox" id="rollbox" hidden>
-  <canvas id="roll"></canvas>
-  <div class="empty" id="empty">MusicXML 또는 MIDI 악보를 불러오면 여기에 음이 그려져요</div>
-  <div class="zoom"><button id="zo" aria-label="축소">－</button><button id="zi" aria-label="확대">＋</button></div>
-</div>
+<div class="sheetbox" id="sheetbox"><div id="sheet"></div><div class="sheetmsg" id="sheetmsg">악보를 불러오면 여기에 그려져요</div><div class="szoom"><button id="szo" aria-label="악보 축소">－</button><button id="szi" aria-label="악보 확대">＋</button></div></div>
+<div class="rollbox" id="rollbox" hidden><canvas id="roll"></canvas><div id="empty"></div><button id="zo" hidden></button><button id="zi" hidden></button></div>
 
 <style>
 .meter{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;margin-top:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px}
@@ -105,48 +104,68 @@ select{background:var(--card);border:1px solid var(--line);border-radius:10px;mi
   <div><div class="gauge"><div class="needle" id="needle"></div></div><div class="gl"><span>낮음</span><span id="cents">음정 체크 꺼짐</span><span>높음</span></div></div>
   <button id="mic">🎤 켜기</button>
 </div>
-<p class="note">이어폰을 끼고 연습하세요. 악보를 누르면 그 음부터 재생해요. 음 막대 보기에서는 막대를 누르면 그 음을 들려줘요.</p>
+<p class="note">이어폰을 끼고 연습하세요. 악보를 누르면 그 음부터 재생해요.</p>
 
 <style>
-.tabs{display:flex;gap:6px;margin-top:14px}
-.tabs button{flex:1}
-.tabs button[aria-selected=true]{background:var(--acc2);border-color:var(--acc);font-weight:500}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-top:8px}
+details.panel>summary{cursor:pointer;font-weight:500;min-height:32px;display:flex;align-items:center;list-style:none}
+details.panel>summary::-webkit-details-marker{display:none}
+details.panel>summary::after{content:"▾";margin-left:auto;color:var(--soft)}
+details.panel[open]>summary::after{content:"▴"}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+h3{font-size:15px;font-weight:500;margin:12px 0 8px}
+.mix .snd{display:grid;grid-template-columns:6.5em 1fr;gap:6px 10px;align-items:center;font-size:14px;margin-top:8px}
+.mix .snd select{width:100%}
+.mix input[type=range]{accent-color:var(--acc);width:100%;height:36px}
+.trk{display:flex;flex-wrap:wrap;gap:6px 14px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:4px}
+.hint{font-size:13px;color:var(--soft);margin:8px 0 0}
+</style>
+<details class="panel mix" id="sound">
+  <summary>🔊 소리 설정</summary>
+  <div class="snd">
+    <span>내 파트 소리</span><select id="tMe" aria-label="내 파트 음색"></select>
+    <span>내 파트 크기</span><input type="range" id="vMe" min="0" max="100" value="80" aria-label="내 파트 소리 크기">
+    <span>다른 파트 소리</span><select id="tOth" aria-label="다른 파트 음색"></select>
+    <span>다른 파트 크기</span><input type="range" id="vOth" min="0" max="100" value="30" aria-label="다른 파트 소리 크기">
+  </div>
+  <div class="row" style="margin-top:8px"><button id="tPrev">🎵 소리 미리 듣기</button></div>
+  <h3>함께 들을 파트</h3>
+  <div class="trk" id="trks"></div>
+  <h3>음 이름</h3>
+  <div class="row"><label class="chk"><input type="radio" name="nm" value="doremi" checked>도레미</label><label class="chk"><input type="radio" name="nm" value="abc">C D E</label></div>
+</details>
+
+<style>
+.editor{position:fixed;left:0;right:0;bottom:0;height:54vh;overflow-y:auto;background:var(--card);border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -8px 24px rgba(40,70,30,.18);z-index:40;padding:12px max(12px,env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom))}
+.editor .in{max-width:820px;margin:0 auto}
+.edhead{display:flex;align-items:center;gap:8px;position:sticky;top:-12px;background:var(--card);padding:6px 0;z-index:2}
+.edhead h2{font-size:17px;font-weight:500;margin:0;flex:1}
 .seg{display:grid;grid-template-columns:auto auto 1fr 1fr 44px;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .seg:last-child{border-bottom:0}
 .seg .ms{display:flex;align-items:center;gap:4px;white-space:nowrap}
 .seg button{padding:0;color:var(--bad)}
 @media(max-width:560px){.seg{grid-template-columns:1fr 1fr 44px}.seg .ms{grid-column:1/3}.seg .x{grid-row:1;grid-column:3}}
-h3{font-size:15px;font-weight:500;margin:4px 0 8px}
-.mix label{display:grid;grid-template-columns:7em 1fr;align-items:center;gap:8px;min-height:44px;font-size:14px}
-.mix input[type=range]{accent-color:var(--acc)}
-.trk{display:flex;flex-wrap:wrap;gap:6px 14px}
-.dot{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:4px}
-.hint{font-size:13px;color:var(--soft);margin:8px 0 0}
+.share{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 </style>
-<div class="tabs" role="tablist">
-  <button role="tab" id="t1" aria-selected="true">내 선율 만들기</button>
-  <button role="tab" id="t2" aria-selected="false">소리·표시</button>
-</div>
-<section class="panel" id="p1">
+<section class="editor" id="editor" hidden aria-label="선율 편집">
+ <div class="in">
+  <div class="edhead"><h2>✏️ 선율 편집 (선생님용)</h2><button class="pri" id="edClose">완료</button></div>
   <div class="row">
-    <select id="lineSel" style="flex:1 1 160px" aria-label="저장된 선율"></select>
+    <select id="lineSel" style="flex:1 1 160px" aria-label="편집할 선율"></select>
     <button id="lineNew">새 선율</button><button id="lineRen">이름</button><button id="lineDel">삭제</button>
   </div>
   <div id="renBox" class="row" hidden style="margin-top:8px"><input id="renIn" style="flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:16px" placeholder="예: 소프라노2 – 학생 이름"><button class="pri" id="renOk">저장</button></div>
-  <h3 style="margin-top:14px">구간별로 부를 음 정하기</h3>
+  <h3>구간별로 부를 음 정하기</h3>
   <div id="segs"></div>
   <div class="row" style="margin-top:8px"><button id="segAdd">＋ 구간 추가</button></div>
-  <p class="hint">아래에 있는 구간이 위 구간보다 우선해요. 예: 첫 줄 "전체 · 소프라노 · 위 음", 둘째 줄 "21~22마디 · 알토 · 위 음".</p>
-</section>
-<section class="panel mix" id="p2" hidden>
-  <label>내 선율 소리<input type="range" id="vMe" min="0" max="100" value="80"></label>
-  <label>다른 성부 소리<input type="range" id="vOth" min="0" max="100" value="30"></label>
-  <h3>반주에 넣을 성부</h3>
-  <div class="trk" id="trks"></div>
-  <h3 style="margin-top:12px">음 이름</h3>
-  <div class="row"><label class="chk"><input type="radio" name="nm" value="doremi" checked>도레미</label><label class="chk"><input type="radio" name="nm" value="abc">C D E</label></div>
+  <p class="hint">아래에 있는 구간이 위 구간보다 우선해요. 마디를 고르면 위 악보가 그 마디로 이동해요. 예: 첫 줄 "1~73마디 · 소프라노 · 위 음", 둘째 줄 "21~22마디 · 알토 · 위 음".</p>
+  <div class="share">
+   <h3 style="margin-top:0">학생에게 보내기</h3>
+   <p class="hint" style="margin-top:0">악보와 지금까지 만든 선율을 파일 하나로 저장해요. 학생이 이 파일을 "악보 불러오기"로 열면 파트 버튼에 선율이 그대로 나와요.</p>
+   <div class="row" style="margin-top:8px"><button id="exp">📦 연습 파일 만들기</button></div>
+  </div>
+ </div>
 </section>
 
 </div>
@@ -248,12 +267,14 @@ function parseMIDI(buf,fname){
 let score=null,lines=null,cur=0,line=[],lineSet=new Set(),incl=[];
 const view={ppq:56,x:0};
 function key(){return 'pp_lines:'+score.title}
-function saveLines(){store.set(key(),{lines,cur})}
+function saveLines(){store.set(key(),{lines,cur,curName:lines[cur]&&lines[cur].name})}
 function loadScore(sc){
- score=sc;if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
+ score=sc;score.tracks.forEach(t=>t.name=koName(t.name));if(score.fifths==null)score.fifths=guessFifths(score);target=null;showTarget(null);trail=[];score.tracks.forEach(t=>t.notes.sort((a,b)=>a.t-b.t||b.midi-a.midi));
  score.tracks.forEach(t=>t.notes.forEach(n=>{n.snd=[...new Set(t.notes.filter(o=>o.t<=n.t+1e-6&&o.t+o.d>n.t+1e-6).map(o=>o.midi))].sort((a,b)=>b-a)}));
  const sv=store.get(key());const last=score.measures.length-1;
- lines=sv&&sv.lines&&sv.lines.length?sv.lines:[{name:'기본 선율',segs:[{a:0,b:last,tr:0,pk:'0'}]}];cur=sv&&sv.cur<lines.length?sv.cur:0;
+ let L=(sv&&sv.lines||[]).filter(l=>!(l.name=='기본 선율'&&l.segs.length==1&&l.segs[0].tr==0&&l.segs[0].pk=='0'&&l.segs[0].a==0));
+ const autos=score.tracks.map((t,i)=>({t,i})).filter(o=>!/ · \d성부$/.test(o.t.name)).map(o=>({name:o.t.name,segs:[{a:0,b:last,tr:o.i,pk:'0'}]}));
+ lines=[...autos.filter(a=>!L.some(l=>l.name==a.name)),...L];cur=0;if(sv){const ci=sv.curName!=null?lines.findIndex(l=>l.name==sv.curName):-1;cur=ci>=0?ci:0}
  incl=score.tracks.map(t=>!/ · \d성부$/.test(t.name));
  $('#ttl').firstChild.textContent=score.title;$('#sub').textContent=score.tracks.filter((t,i)=>incl[i]).map(t=>t.name).join(' · ')+' / '+score.measures.length+'마디';
  $('#empty').hidden=true;
@@ -263,6 +284,8 @@ function loadScore(sc){
  $('#trks').innerHTML=score.tracks.map((t,i)=>`<label class="chk"><input type="checkbox" data-i="${i}" ${incl[i]?'checked':''}><span class="dot" style="background:${COLORS[i%COLORS.length]}"></span>${esc(t.name)}</label>`).join('');
  view.x=0;renderLines();
 }
+const KO={soprano:'소프라노','mezzo-soprano':'메조소프라노',mezzo:'메조',alto:'알토',contralto:'알토',tenor:'테너',baritone:'바리톤',bass:'베이스',voice:'성부'};
+function koName(n){const k=n.toLowerCase();for(const e of Object.keys(KO).sort((a,b)=>b.length-a.length))if(k.startsWith(e))return KO[e]+n.slice(e.length);return n}
 function guessFifths(sc){const c=new Array(12).fill(0);sc.tracks.forEach(t=>t.notes.forEach(n=>c[((n.midi%12)+12)%12]+=n.d));let best=0,bs=-1;for(let f=-6;f<=6;f++){const to=((f*7)%12+12)%12;const v=[0,2,4,5,7,9,11].reduce((a,x)=>a+c[(x+to)%12],0);if(v>bs+1e-9){bs=v;best=f}}return best}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
@@ -283,8 +306,10 @@ function renderLines(){
  const po=[['0','위 음'],['1','두 번째 음'],['2','세 번째 음'],['b','아래 음']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
  $('#segs').innerHTML=lines[cur].segs.map((s,i)=>`<div class="seg" data-i="${i}"><div class="ms"><select data-k="a" aria-label="시작 마디">${mo}</select>~<select data-k="b" aria-label="끝 마디">${mo}</select>마디</div><select data-k="tr" aria-label="성부">${to}</select><select data-k="pk" aria-label="갈라질 때">${po}</select><button class="x" aria-label="구간 삭제">✕</button></div>`).join('');
  $('#segs').querySelectorAll('.seg').forEach(row=>{const s=lines[cur].segs[+row.dataset.i];row.querySelectorAll('select').forEach(el=>el.value=String(s[el.dataset.k]))});
- buildLine();
+ buildLine();renderParts();
 }
+function renderParts(){$('#parts').innerHTML=lines.map((l,i)=>`<button aria-pressed="${i==cur}" data-i="${i}">${esc(l.name)}</button>`).join('');const on=$('#parts [aria-pressed=true]');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'})}
+$('#parts').onclick=e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;saveLines();renderLines();if(playing){pause();play(pausedQ)}};
 $('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b'||k=='tr'||k=='pk'){const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=(k=='a'||k=='b')?+e.target.value:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
 $('#segs').addEventListener('click',e=>{if(!e.target.classList.contains('x'))return;const segs=lines[cur].segs;if(segs.length<2)return;segs.splice(+e.target.closest('.seg').dataset.i,1);saveLines();renderLines()});
 $('#segAdd').onclick=()=>{if(!score)return;const a=+$('#la').value,b=+$('#lb').value;lines[cur].segs.push({a,b,tr:Math.min(1,score.tracks.length-1),pk:'0'});pendingShow=Math.min(a,b);pin(true);saveLines();renderLines()};
@@ -295,7 +320,6 @@ $('#renOk').onclick=()=>{const v=$('#renIn').value.trim();if(v){lines[cur].name=
 $('#lineDel').onclick=()=>{if(!score||lines.length<2)return;lines.splice(cur,1);cur=0;saveLines();renderLines()};
 $('#trks').addEventListener('change',e=>{incl[+e.target.dataset.i]=e.target.checked;sheetLater()});
 document.querySelectorAll('input[name=nm]').forEach(r=>r.onchange=()=>{nameMode=r.value;store.set('pp_nm',nameMode);draw()});
-for(const[b,p,o]of[['#t1','#p1','#p2'],['#t2','#p2','#p1']])$(b).onclick=()=>{$(p).hidden=false;$(o).hidden=true;$('#t1').setAttribute('aria-selected',b=='#t1');$('#t2').setAttribute('aria-selected',b=='#t2')};
 
 // ---------- 그리기 ----------
 const cv=$('#roll'),cx=cv.getContext('2d');let W=0,H=0,trail=[],target=null,playQ=null;
@@ -335,15 +359,36 @@ cv.addEventListener('pointermove',e=>{if(!drag||!score)return;const dx=e.clientX
 cv.addEventListener('pointerup',e=>{if(!drag||!score)return;const mv=drag.moved;drag=null;if(mv)return;
  const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;const[lo,hi]=yRange(),rh=(H-TOP-6)/(hi-lo+1);
  const q=view.x+(px-GUT)/view.ppq,m=hi-Math.floor((py-TOP)/rh);const n=line.find(n=>q>=n.t&&q<n.t+n.d&&Math.abs(n.midi-m)<=1);
- if(n){target=n;ensureAudio();tone(n.midi,ac.currentTime+.02,Math.min(1.5,Math.max(.6,n.d*60/bpm())),.5,true,ac.destination);showTarget(n);draw()}});
+ if(n){target=n;ensureAudio();tone(n.midi,ac.currentTime+.02,Math.min(1.5,Math.max(.6,n.d*60/bpm())),.5,tMe,ac.destination);showTarget(n);draw()}});
 
 // ---------- 소리 ----------
 let ac=null,playing=false,bus=null,timers=[],t0=0,fromQ=0,toQ=0,raf=0;
 function ensureAudio(){if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();if(ac.state=='suspended')ac.resume()}
 const bpm=()=>+$('#tempo').value;
-function tone(midi,when,dur,vol,me,dest){const f=440*2**((midi-69)/12),g=ac.createGain(),o=ac.createOscillator();o.type=me?'triangle':'sine';o.frequency.value=f;
- const rel=Math.min(.12,dur*.3);g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(vol,when+.025);g.gain.setValueAtTime(vol,when+Math.max(.03,dur-rel));g.gain.linearRampToValueAtTime(0,when+dur);
- o.connect(g);g.connect(dest);o.start(when);o.stop(when+dur+.02)}
+const TONES=[['piano','피아노'],['sine','맑은 소리'],['flute','플루트'],['organ','오르간'],['clarinet','클라리넷'],['strings','현악기'],['voice','목소리(아~)']];
+let tMe=store.get('pp_tMe')||'piano',tOth=store.get('pp_tOth')||'sine';const waves={};
+function pwave(name){if(waves[name])return waves[name];const h={organ:[0,1,.6,.4,.3,.2,.12,.1,.08],clarinet:[0,1,0,.55,0,.35,0,.2,0,.12]}[name];const re=new Float32Array(h.length),im=new Float32Array(h.length);h.forEach((v,i)=>im[i]=v);return waves[name]=ac.createPeriodicWave(re,im)}
+function tone(midi,when,dur,vol,kind,dest){
+ const f=440*2**((midi-69)/12),g=ac.createGain(),end=when+dur,src=[];let chainIn=g;
+ const osc=(type,fr,gain)=>{const o=ac.createOscillator();if(typeof type=='string')o.type=type;else o.setPeriodicWave(type);o.frequency.value=fr;const og=ac.createGain();og.gain.value=gain;o.connect(og);src.push(o);return{o,og}};
+ const vib=(depth,rate,delay,list)=>{const l=ac.createOscillator(),lg=ac.createGain();l.frequency.value=rate;lg.gain.setValueAtTime(0,when);lg.gain.linearRampToValueAtTime(f*depth,when+delay+.2);l.connect(lg);src.push(l);list.forEach(x=>lg.connect(x.o.frequency))};
+ let outs;
+ if(kind=='piano')outs=[osc('triangle',f,1),osc('sine',2*f,.25),osc('sine',3*f,.07)];
+ else if(kind=='flute'){outs=[osc('sine',f,1),osc('sine',2*f,.12),osc('triangle',f,.12)];vib(.004,5,.25,outs)}
+ else if(kind=='organ')outs=[osc(pwave('organ'),f,.7)];
+ else if(kind=='clarinet')outs=[osc(pwave('clarinet'),f,.75)];
+ else if(kind=='strings'){const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=Math.min(6000,f*6);lp.connect(g);chainIn=lp;outs=[osc('sawtooth',f*1.003,.32),osc('sawtooth',f*.997,.32)];vib(.005,5.5,.2,outs)}
+ else if(kind=='voice'){const mix=ac.createGain();[[800,.9,8],[1150,.5,10],[2900,.18,12],[350,.6,4]].forEach(([fq,gn,q])=>{const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=fq;bp.Q.value=q;const bg=ac.createGain();bg.gain.value=gn*3.2;mix.connect(bp);bp.connect(bg);bg.connect(g)});chainIn=mix;outs=[osc('sawtooth',f,.55)];vib(.006,5.5,.25,outs)}
+ else outs=[osc('sine',f,1)];
+ outs.forEach(x=>x.og.connect(chainIn));
+ const atk={piano:.006,sine:.025,flute:.06,organ:.012,clarinet:.04,strings:.12,voice:.09}[kind]||.025;const rel=Math.min(kind=='piano'?.2:.12,dur*.4);const hold=Math.max(when+atk,end-rel);
+ g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(vol,when+atk);
+ if(kind=='piano'){g.gain.setTargetAtTime(vol*.28,when+atk,.4);g.gain.setTargetAtTime(0,hold,Math.max(.02,rel/3))}else{g.gain.setValueAtTime(vol,hold);g.gain.linearRampToValueAtTime(0,end)}
+ g.connect(dest);src.forEach(o=>{o.start(when);o.stop(end+.3)})}
+$('#tMe').innerHTML=$('#tOth').innerHTML=TONES.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#tMe').value=tMe;$('#tOth').value=tOth;
+$('#tMe').onchange=e=>{tMe=e.target.value;store.set('pp_tMe',tMe);preview(true)};$('#tOth').onchange=e=>{tOth=e.target.value;store.set('pp_tOth',tOth);preview(false)};
+function preview(me){ensureAudio();const t=ac.currentTime+.05;if(me!==false)[60,62,64,65,67].forEach((m,i)=>tone(m,t+i*.32,.3,$('#vMe').value/100*.45||.3,tMe,ac.destination));if(me!==true){const t2=t+(me===false?0:1.8);[53,57,60,64].forEach(m=>tone(m,t2,1.2,($('#vOth').value/100*.22)||.15,tOth,ac.destination))}}
+$('#tPrev').onclick=()=>preview();
 function click(when,acc){const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=acc?1600:1100;g.gain.setValueAtTime(.35,when);g.gain.exponentialRampToValueAtTime(.001,when+.06);o.connect(g);g.connect(bus);o.start(when);o.stop(when+.07)}
 let pausedQ=null,sQ=0;
 function range(){const M=score.measures,a=Math.min(+$('#la').value,+$('#lb').value),b=Math.max(+$('#la').value,+$('#lb').value);return[M[a].start,M[b].start+M[b].len,a]}
@@ -352,7 +397,7 @@ function schedule(withCount,startQ){
  const spq=60/bpm();let st=ac.currentTime+.1;
  if(withCount){const mi=M.findIndex(m=>sQ>=m.start-1e-6&&sQ<m.start+m.len-1e-6);const beats=Math.max(2,Math.round(M[mi<0?ai:mi].len));for(let i=0;i<beats;i++)click(st+i*spq,i==0);st+=beats*spq}
  t0=st;const vMe=$('#vMe').value/100*.45,vO=$('#vOth').value/100*.22;
- const put=(n,v,me)=>{const s=Math.max(n.t,sQ),e=Math.min(n.t+n.d,toQ);if(e<=s+1e-6)return;tone(n.midi,t0+(s-sQ)*spq,(e-s)*spq,v,me,bus)};
+ const put=(n,v,me)=>{const s=Math.max(n.t,sQ),e=Math.min(n.t+n.d,toQ);if(e<=s+1e-6)return;tone(n.midi,t0+(s-sQ)*spq,(e-s)*spq,v,me?tMe:tOth,bus)};
  if(vMe>0)line.forEach(n=>put(n,vMe,true));
  if(vO>0)score.tracks.forEach((t,i)=>{if(incl[i])t.notes.forEach(n=>{if(!lineSet.has(n))put(n,vO,false)})});
  const endMs=(t0+(toQ-sQ)*spq-ac.currentTime)*1000;
@@ -399,9 +444,7 @@ function listen(){if(!micOn)return;an.getFloatTimeDomainData(buf);const f=yin(bu
 
 // ---------- 오선 악보 (OpenSheetMusicDisplay) ----------
 let osmd=null,osmdLoading=null,sheetTimer=0,sheetZoom=0,pendingShow=null;
-view.mode=store.get('pp_view')||'sheet';
-function setView(m){view.mode=m;store.set('pp_view',m);$('#sheetbox').hidden=m!='sheet';$('#rollbox').hidden=m=='sheet';$('#vSheet').setAttribute('aria-selected',m=='sheet');$('#vRoll').setAttribute('aria-selected',m!='sheet');if(m=='sheet')renderSheet();else resize()}
-$('#vSheet').onclick=()=>setView('sheet');$('#vRoll').onclick=()=>setView('roll');
+view.mode='sheet';function setView(){renderSheet()}
 function loadOSMD(){if(window.opensheetmusicdisplay)return Promise.resolve();if(osmdLoading)return osmdLoading;
  osmdLoading=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.2/build/opensheetmusicdisplay.min.js';sc.onload=res;sc.onerror=()=>{osmdLoading=null;rej(new Error('load'))};document.head.appendChild(sc)});return osmdLoading}
 function sheetLater(){clearTimeout(sheetTimer);sheetTimer=setTimeout(()=>{if(view.mode=='sheet')renderSheet()},250)}
@@ -448,12 +491,12 @@ function toXML(){emitted=new Set();
 }
 async function renderSheet(){
  if(!score){return}const msg=$('#sheetmsg');msg.hidden=false;msg.textContent='악보 그리는 중…';
- try{await loadOSMD()}catch(e){msg.textContent='악보 그리기 도구를 불러오지 못했어요. 인터넷 연결을 확인하거나 "음 막대" 보기를 써 주세요.';return}
+ try{await loadOSMD()}catch(e){msg.textContent='악보 그리기 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
  try{
   if(!osmd){osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay($('#sheet'),{autoResize:true,backend:'svg',drawTitle:false,drawSubtitle:false,drawComposer:false,drawLyricist:false,drawCredits:false,drawPartNames:true,drawPartAbbreviations:true,drawMeasureNumbers:true,followCursor:false,cursorsOptions:[{type:0,color:'#e8a10c',alpha:0.45,follow:false}]})}
   await osmd.load(score.xml?colorXML():toXML());
   if(!sheetZoom)sheetZoom=$('#sheetbox').clientWidth<600?0.6:0.85;osmd.zoom=sheetZoom;osmd.render();msg.hidden=true;if(pendingShow!=null){const ps=pendingShow;pendingShow=null;requestAnimationFrame(()=>showMeasure(ps))}
- }catch(e){msg.hidden=false;msg.textContent='이 악보는 오선으로 그리지 못했어요. "음 막대" 보기를 써 주세요.';console.error(e)}
+ }catch(e){msg.hidden=false;msg.textContent='이 악보는 그리지 못했어요. 다른 파일(MusicXML)로 다시 불러와 주세요.';console.error(e)}
 }
 $('#szi').onclick=()=>{if(!osmd)return;sheetZoom=Math.min(1.6,(sheetZoom||0.7)*1.2);osmd.zoom=sheetZoom;osmd.render()};
 $('#szo').onclick=()=>{if(!osmd)return;sheetZoom=Math.max(0.35,(sheetZoom||0.7)/1.2);osmd.zoom=sheetZoom;osmd.render()};
@@ -473,10 +516,11 @@ $('#sheet').addEventListener('click',ev=>{if(!osmd||!score)return;const o=svgOff
  try{let bx=-1e9;best.gm.staffEntries.forEach(se=>{const x=best.ax+se.PositionAndShape.RelativePosition.x;if(x<=ux+1.2&&x>bx){bx=x;q=se.getAbsoluteTimestamp().RealValue*4}})}catch(e){}
  seek(q);syncCursor(q)});
 
-function pin(on){if(view.mode!='sheet'&&on)return;$('#sheetbox').classList.toggle('pin',!!on)}
-document.addEventListener('pointerdown',e=>{if(e.target.closest('#p1'))pin(true);else if(!e.target.closest('#sheetbox'))pin(false)},true);
-$('#p1').addEventListener('focusin',()=>pin(true));
-$('#t2').addEventListener('click',()=>pin(false));
+function pin(){}
+$('#edit').onclick=()=>{if(!score)return;$('#editor').hidden=false;document.body.classList.add('editing');const sb=$('#sheetbox');window.scrollTo({top:Math.max(0,sb.getBoundingClientRect().top+scrollY-4),behavior:'smooth'})};
+$('#edClose').onclick=()=>{$('#editor').hidden=true;document.body.classList.remove('editing');$('#renBox').hidden=true};
+$('#exp').onclick=()=>{if(!score)return;const data={type:'pitch-practice',v:1,score:{...score,tracks:score.tracks.map(t=>({name:t.name,notes:t.notes.map(({snd,...r})=>r)}))},lines};
+ const blob=new Blob([JSON.stringify(data)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(score.title||'합창').replace(/[\\/:*?"<>|]/g,'')+' 연습파일.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000)};
 $('#segs').addEventListener('focusin',e=>{const r=e.target.closest('.seg');if(!r||!score)return;const sg=lines[cur].segs[+r.dataset.i];if(sg&&e.target.dataset.k=='b')showMeasure(sg.b);else if(sg)showMeasure(Math.min(sg.a,sg.b))});
 window.ppDebug={emitted:()=>emitted,toXML:()=>toXML(),st:()=>({line,score,lines,cur}),set:(segs)=>{lines[cur].segs=segs;renderLines()}};
 function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.cursor;
@@ -486,9 +530,9 @@ function syncCursor(q){if(!osmd||!osmd.cursor||q==null)return;const c=osmd.curso
 
 // ---------- 파일 ----------
 $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();pausedQ=null;
- try{let sc;if(/\.midi?$/i.test(f.name)){sc=parseMIDI(await f.arrayBuffer(),f.name)}else{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
+ try{let sc;if(/\.json$/i.test(f.name)){const d=JSON.parse(await f.text());if(d.type!='pitch-practice')throw new Error('json');sc=d.score;store.set('pp_lines:'+sc.title,{lines:d.lines,cur:0,curName:d.lines[0]&&d.lines[0].name})}else if(/\.midi?$/i.test(f.name)){sc=parseMIDI(await f.arrayBuffer(),f.name)}else{let text;if(/\.mxl$/i.test(f.name)){text=await unzip(await f.arrayBuffer())}else text=await f.text();
   sc=parseMusicXML(text,f.name)}try{localStorage.setItem('pp_score',JSON.stringify(sc))}catch(_){const c={...sc};delete c.xml;store.set('pp_score',c)}loadScore(sc)}
- catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.musicxml, .xml, .mxl) 또는 MIDI(.mid) 파일인지 확인해 주세요'}
+ catch(err){$('#sub').textContent='불러오기 실패: MusicXML(.mxl, .musicxml), MIDI(.mid), 연습 파일(.json)인지 확인해 주세요'}
  e.target.value=''};
 
 setView(view.mode);nameMode=store.get('pp_nm')||'doremi';document.querySelectorAll('input[name=nm]').forEach(r=>r.checked=r.value==nameMode);
