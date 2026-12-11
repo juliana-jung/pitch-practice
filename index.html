@@ -285,7 +285,7 @@ function renderLines(){
  $('#segs').querySelectorAll('.seg').forEach(row=>{const s=lines[cur].segs[+row.dataset.i];row.querySelectorAll('select').forEach(el=>el.value=String(s[el.dataset.k]))});
  buildLine();
 }
-$('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b'||k=='tr'||k=='pk'){const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=k=='b'?+e.target.value:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
+$('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b'||k=='tr'||k=='pk'){const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=(k=='a'||k=='b')?+e.target.value:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
 $('#segs').addEventListener('click',e=>{if(!e.target.classList.contains('x'))return;const segs=lines[cur].segs;if(segs.length<2)return;segs.splice(+e.target.closest('.seg').dataset.i,1);saveLines();renderLines()});
 $('#segAdd').onclick=()=>{if(!score)return;const a=+$('#la').value,b=+$('#lb').value;lines[cur].segs.push({a,b,tr:Math.min(1,score.tracks.length-1),pk:'0'});pendingShow=Math.min(a,b);pin(true);saveLines();renderLines()};
 $('#lineSel').onchange=e=>{cur=+e.target.value;saveLines();renderLines()};
