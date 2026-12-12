@@ -175,7 +175,7 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.12-3</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.12-4</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -211,7 +211,12 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
     <h3>바꾸기</h3>
     <div class="tb"><button data-f="rest" id="fRest">쉼표로 바꾸기</button><button data-f="note" id="fNote">음표로 바꾸기</button><button data-f="addc" id="fAddc">화음 음 추가</button><button data-f="delc" id="fDelc">이 음 삭제(화음)</button></div>
     <h3>가사</h3>
-    <div class="row"><input id="lyIn" class="tin" placeholder="이 음의 가사"><button class="pri" data-f="lyric">적용</button></div>
+    <div class="row"><input id="lyIn" class="tin" placeholder="이 음의 가사" enterkeyhint="next"><button class="pri" data-f="lyric">적용 → 다음 음</button></div>
+    <p class="hint" style="margin:4px 0 0">적용하면 다음 음으로 넘어가요. 단어가 이어지면 <b>my-</b>처럼 뒤에 <b>-</b>를 붙이세요(줄표가 그려져요). 비우고 적용하면 가사가 지워져요.</p>
+    <h3>가사 한꺼번에 넣기</h3>
+    <textarea id="lyAll" class="tin" rows="2" style="width:100%;box-sizing:border-box" placeholder="예: O mag-num my-ste-ri-um"></textarea>
+    <div class="row"><button class="pri" data-f="lyall">선택한 음부터 차례로 넣기</button></div>
+    <p class="hint" style="margin:4px 0 0">띄어쓰기 = 단어, <b>-</b> = 음절 나눔, <b>_</b> = 앞 가사를 이어 부르는 음(가사 없음).</p>
    </div>
    <div class="row" style="margin-top:10px"><button id="undo" disabled>↶ 되돌리기</button><span id="fixMsg" class="hint" style="margin:0"></span></div>
    <h3>제목</h3>
@@ -673,8 +678,12 @@ function toRest(el){const doc=el.ownerDocument;const p=chx(el,'pitch');const r=m
 function toNote(el){const doc=el.ownerDocument;const r=chx(el,'rest');const e=score.ix.find(x=>x.gi==selGi);let m0=71;
  if(e){const prev=score.ix.filter(x=>x.pi==e.pi&&!x.rest&&x.gi<selGi);if(prev.length)m0=prev[prev.length-1].midi;else{const nx=score.ix.find(x=>x.pi==e.pi&&!x.rest);if(nx)m0=nx.midi}}
  el.replaceChild(mk(doc,'pitch'),r);setPitch(el,m0);const div=divAt(el);const q=+chx(el,'duration').textContent/div;if(!chx(el,'type')&&TYPES.some(t=>Math.abs(t[0]-q)<1e-6))setDurEl(el,q,div)}
-function setLyric(el,text){const doc=el.ownerDocument;let ly=chx(el,'lyric');if(!text){if(ly)ly.remove();return}
- if(!ly){ly=mk(doc,'lyric');ly.setAttribute('number','1');ly.appendChild(mk(doc,'syllabic','single'));ly.appendChild(mk(doc,'text',text));el.appendChild(ly);return}const t=chx(ly,'text');if(t)t.textContent=text;else ly.appendChild(mk(doc,'text',text))}
+function setLyric(el,raw){const doc=el.ownerDocument;let ly=chx(el,'lyric');raw=(raw||'').trim();const lead=/^[-–]/.test(raw),trail=/[-–]$/.test(raw)&&raw.length>1;const text=raw.replace(/^[-–]+|[-–]+$/g,'').trim();
+ if(!text||text=='_'){if(ly)ly.remove();return}const syl=lead&&trail?'middle':trail?'begin':lead?'end':'single';
+ if(!ly){ly=mk(doc,'lyric');ly.setAttribute('number','1');const ref=['play','listen'].map(t=>chx(el,t)).find(Boolean);ref?el.insertBefore(ly,ref):el.appendChild(ly)}
+ [...ly.children].forEach(c=>{if(['syllabic','text','elision'].includes(c.tagName))c.remove()});ly.insertBefore(mk(doc,'text',text),ly.firstChild);ly.insertBefore(mk(doc,'syllabic',syl),ly.firstChild)}
+function lyFmt(el){const l=el&&chx(el,'lyric');if(!l)return'';const t=[...l.children].filter(c=>c.tagName=='text').map(c=>c.textContent).join('');const sy=((chx(l,'syllabic')||{}).textContent||'single').trim();return(sy=='middle'||sy=='end'?'-':'')+t+(sy=='begin'||sy=='middle'?'-':'')}
+function lySlots(all,gi){const e=score.ix.find(x=>x.gi==gi);if(!e)return[];return score.ix.filter(x=>x.pi==e.pi&&x.v==e.v&&!x.rest&&!x.chord&&x.gi>=gi).sort((a,b)=>a.gi-b.gi).map(x=>all[x.gi]).filter((el,i)=>el&&(i==0||![...el.children].some(c=>c.tagName=='tie'&&c.getAttribute('type')=='stop')))}
 function applyXml(x){const oldNames=score.tracks.map(t=>t.name);const sc=parseMusicXML(x,score.title);sc.id=score.id;
  const newNames=sc.tracks.map(t=>koName(t.name)),map=oldNames.map(n=>newNames.indexOf(n));
  lines.forEach(L=>{L.segs.forEach(g=>{const j=map[g.tr];if(j>=0)g.tr=j});['add','del'].forEach(k=>{if(L[k])L[k]=L[k].map(z=>{const i=z.indexOf(':'),j=map[+z.slice(0,i)];return(j>=0?j:z.slice(0,i))+z.slice(i)})})});
@@ -689,7 +698,7 @@ function showSel(){const e=selGi!=null&&score&&score.ix?score.ix.find(x=>x.gi==s
  const bt=score.tracks.filter(t=>!/ · \d성부$/.test(t.name));const TN={4:'온',3:'점2분',2:'2분',1.5:'점4분',1:'4분',0.75:'점8분',0.5:'8분',0.375:'점16분',0.25:'16분',0.125:'32분'};const tn=TN[Math.round(e.d*1000)/1000]||(+e.d.toFixed(2)+'박 ');
  $('#selInfo').textContent=`${score.measures[e.m]?score.measures[e.m].n:''}마디 · ${bt[e.pi]?bt[e.pi].name:''} · ${e.rest?'':label(midiName(e.midi))+' · '}${tn}${e.rest?'쉼표':'음표'}`;
  $('#fRest').disabled=e.rest;$('#fNote').disabled=!e.rest;$('#fAddc').disabled=e.rest;$('#modeFix').querySelectorAll('[data-f=up],[data-f=dn],[data-f=oup],[data-f=odn],[data-f=enh],[data-f=stem]').forEach(b=>b.disabled=e.rest);
- let ly='',spell='';try{const el=xdoc().getElementsByTagName('note')[selGi];const pp=el&&chx(el,'pitch');if(pp)spell=nameOf(chx(pp,'step').textContent.trim(),Math.round(+((chx(pp,'alter')||{}).textContent||0)),+chx(pp,'octave').textContent);const l=el&&chx(el,'lyric');const t=l&&chx(l,'text');if(t)ly=t.textContent}catch(_){}$('#lyIn').value=ly;$('#lyIn').disabled=e.rest;if(spell&&!e.rest){const bt2=score.tracks.filter(t=>!/ · \d성부$/.test(t.name));const TN2={4:'온',3:'점2분',2:'2분',1.5:'점4분',1:'4분',0.75:'점8분',0.5:'8분',0.375:'점16분',0.25:'16분',0.125:'32분'};$('#selInfo').textContent=`${score.measures[e.m]?score.measures[e.m].n:''}마디 · ${bt2[e.pi]?bt2[e.pi].name:''} · ${label(spell)} · ${TN2[Math.round(e.d*1000)/1000]||(+e.d.toFixed(2)+'박 ')}음표`}}
+ let ly='',spell='';try{const el=xdoc().getElementsByTagName('note')[selGi];const pp=el&&chx(el,'pitch');if(pp)spell=nameOf(chx(pp,'step').textContent.trim(),Math.round(+((chx(pp,'alter')||{}).textContent||0)),+chx(pp,'octave').textContent);ly=lyFmt(el)}catch(_){}$('#lyIn').value=ly;$('#lyIn').disabled=e.rest;if(spell&&!e.rest){const bt2=score.tracks.filter(t=>!/ · \d성부$/.test(t.name));const TN2={4:'온',3:'점2분',2:'2분',1.5:'점4분',1:'4분',0.75:'점8분',0.5:'8분',0.375:'점16분',0.25:'16분',0.125:'32분'};$('#selInfo').textContent=`${score.measures[e.m]?score.measures[e.m].n:''}마디 · ${bt2[e.pi]?bt2[e.pi].name:''} · ${label(spell)} · ${TN2[Math.round(e.d*1000)/1000]||(+e.d.toFixed(2)+'박 ')}음표`}}
 function locate(gi){const e=score&&score.ix&&score.ix.find(x=>x.gi==gi);if(!e||!osmd)return null;let res=null;const isR=n=>{const sn=n.sourceNote;return!sn||(sn.isRest&&sn.isRest())};
  try{const ml=osmd.GraphicSheet.MeasureList[e.m]||[];ml.forEach(gm=>{if(!gm)return;let pi=-1;try{pi=osmd.Sheet.Instruments.indexOf(gm.ParentStaff.ParentInstrument)}catch(_){}if(pi!=e.pi)return;
   gm.staffEntries.forEach(se=>{let q;try{q=se.getAbsoluteTimestamp().RealValue*4}catch(_){return}if(Math.abs(q-e.t)>.03)return;const gns=[];se.graphicalVoiceEntries.forEach(g=>g.notes.forEach(n=>gns.push(n)));
@@ -726,9 +735,13 @@ function doFix(f,qv){if(!score||!score.xml)return;
  else if(f=='note'){if(!isRest)return;toNote(el);msg='음표로 바꿨어요. 음높이를 맞춰 주세요'}
  else if(f=='addc'){if(isRest)return;const c=el.cloneNode(true);[...c.children].filter(x=>['lyric','tie','notations','beam','chord'].includes(x.tagName)).forEach(x=>x.remove());c.insertBefore(mk(doc,'chord'),c.firstChild);setPitch(c,midiOf(el)+4);const last=E.members[E.members.length-1];last.parentNode.insertBefore(c,last.nextSibling);selEl=c;msg='화음 음을 추가했어요. 음높이를 맞춰 주세요'}
  else if(f=='delc'){if(E.members.length<2){fmsg('화음이 아닐 때는 "쉼표로 바꾸기"를 쓰세요');return}if(!chx(el,'chord')){const nx=E.members[1];const cc=chx(nx,'chord');if(cc)cc.remove();[...el.children].filter(x=>x.tagName=='lyric').forEach(l=>nx.appendChild(l));selEl=nx}else selEl=E.head;el.remove();msg='음을 지웠어요'}
- else if(f=='lyric'){const tgt=chx(el,'lyric')?el:E.head;setLyric(tgt,$('#lyIn').value.trim());msg='가사를 고쳤어요'}
+ else if(f=='lyric'){if(isRest)return;const tgt=chx(el,'lyric')?el:E.head;setLyric(tgt,$('#lyIn').value);const sl=lySlots(all,[...all].indexOf(E.head));msg='가사를 고쳤어요';if(sl[1]){selEl=sl[1];msg+=' · 다음 음으로 넘어갔어요'}}
+ else if(f=='lyall'){if(isRest){fmsg('가사를 넣을 첫 음표를 고르세요');return}const toks=[];$('#lyAll').value.trim().split(/\s+/).filter(Boolean).forEach(w=>{if(w=='_'){toks.push('_');return}const ps=w.split(/[-–]/).filter(x=>x!=='');ps.forEach((x,i)=>toks.push((i>0?'-':'')+x+(i<ps.length-1?'-':'')))});
+  if(!toks.length){fmsg('넣을 가사를 먼저 쓰세요');return}const sl=lySlots(all,[...all].indexOf(E.head));const n=Math.min(toks.length,sl.length);for(let i=0;i<n;i++)setLyric(sl[i],toks[i]);
+  msg=`가사 ${n}개를 넣었어요`+(toks.length>sl.length?` (음이 모자라 ${toks.length-sl.length}개는 못 넣었어요)`:'');if(sl[n])selEl=sl[n];$('#lyAll').value=''}
  else return;
  commit(doc,msg,selEl)}
+$('#lyIn').addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.isComposing){e.preventDefault();doFix('lyric')}});
 $('#modeFix').addEventListener('click',e=>{const b=e.target.closest('button[data-f]');if(!b||b.disabled)return;doFix(b.dataset.f,b.dataset.q)});
 $('#undo').onclick=()=>{const x=undoStack.pop();if(!x)return;applyXml(x);$('#undo').disabled=!undoStack.length;fillTexts();showSel();fmsg('되돌렸어요')};
 function fillTexts(){if(!score)return;$('#tiIn').value=score.title;if(!score.xml){$('#words').innerHTML='';return}const ws=[...xdoc().getElementsByTagName('words')];
