@@ -179,7 +179,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-4</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-5</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -811,7 +811,7 @@ function syncCursor(q){if(!osmd||q==null)return;try{if(!curMap||!curMap.length)b
   pbar.style.left=(x+a.w/2)+'px';pbar.style.top=a.y+'px';pbar.style.height=a.h+'px';
   const box=$('#sheetbox'),H=box.clientHeight,st=box.scrollTop,base=pbar.getBoundingClientRect().top-box.getBoundingClientRect().top+st-a.y;
   const curTop=base+a.y,curBot=curTop+a.h;let tgt=null;
-  const look=playing?0.3*bpm()/60:0,j=curIdx(q+look),c=curMap[j];
+  const look=playing?0.1*bpm()/60:0,j=curIdx(q+look),c=curMap[j];
   if(c&&Math.abs(c.y-a.y)>2){const nTop=base+c.y,nBot=nTop+c.h;if(nBot>st+H-6||curTop<st){tgt=(nBot-(curTop-8)<=H)?curTop-8:nBot-H+8}}
   if(tgt==null&&(curTop<st+2||curBot>st+H-2))tgt=curTop-Math.min(40,H*.08);
   if(tgt!=null){tgt=Math.max(0,Math.round(tgt));if(scrollTgt==null||Math.abs(tgt-scrollTgt)>4){scrollTgt=tgt;box.scrollTo({top:tgt,behavior:'smooth'})}}
