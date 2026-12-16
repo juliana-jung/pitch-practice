@@ -179,7 +179,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-1</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-2</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -484,9 +484,19 @@ async function prepSounds(){ensureAudio();if(!score)return;const all=new Set(),m
 function pwave(name){if(waves[name])return waves[name];const h={organ:[0,1,.6,.4,.3,.2,.12,.1,.08],clarinet:[0,1,0,.55,0,.35,0,.2,0,.12]}[name];const re=new Float32Array(h.length),im=new Float32Array(h.length);h.forEach((v,i)=>im[i]=v);return waves[name]=ac.createPeriodicWave(re,im)}
 function tone(midi,when,dur,vol,kind,dest){
  const buf=sfBuf[kind]&&sfBuf[kind][midi];
- if(buf){const s=ac.createBufferSource(),g=ac.createGain(),sus=SUST.has(kind),end=when+dur;s.buffer=buf;if(sus&&dur>buf.duration-.4&&buf.duration>1.2){s.loop=true;s.loopStart=Math.min(.8,buf.duration*.35);s.loopEnd=buf.duration-.25}
-  const v=vol*1.7,atk=sus?.035:.004,rel=sus?.1:.22;g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(v,when+atk);g.gain.setValueAtTime(v,Math.max(when+atk,end-.02));g.gain.setTargetAtTime(0,Math.max(when+atk,end-.02),rel/3);
-  s.connect(g);g.connect(dest);s.start(when);s.stop(end+rel*2+.1);return}
+ if(buf){const g=ac.createGain(),sus=SUST.has(kind),end=when+dur;
+  const v=vol*1.7,atk=sus?.035:.004,rel=sus?.1:.22,stopAt=end+rel*2+.1;g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(v,when+atk);g.gain.setValueAtTime(v,Math.max(when+atk,end-.02));g.gain.setTargetAtTime(0,Math.max(when+atk,end-.02),rel/3);g.connect(dest);
+  const X=.35;
+  if(sus&&buf.duration>1.5&&stopAt>when+buf.duration-.05){
+   // 긴 음: 샘플을 겹쳐 이어 붙여(크로스페이드) 끊김 없이 유지
+   const off=Math.min(.8,buf.duration*.35),L=buf.duration-off-.05;let t=when,first=true;let guard=0;
+   while(t<stopAt&&guard++<200){const s=ac.createBufferSource(),sg=ac.createGain();s.buffer=buf;s.connect(sg);sg.connect(g);
+    const o=first?0:off,len=first?buf.duration-.05:L,segEnd=Math.min(t+len,stopAt);
+    if(first)sg.gain.setValueAtTime(1,t);else{sg.gain.setValueAtTime(0,t);sg.gain.linearRampToValueAtTime(1,t+X)}
+    if(segEnd<stopAt){sg.gain.setValueAtTime(1,Math.max(t,segEnd-X));sg.gain.linearRampToValueAtTime(0,segEnd)}
+    s.start(t,o);s.stop(segEnd+.02);t=segEnd-X;first=false;if(segEnd>=stopAt)break}
+  }else{const s=ac.createBufferSource();s.buffer=buf;s.connect(g);s.start(when);s.stop(stopAt)}
+  return}
  kind=SYN[kind]||kind;
  const f=440*2**((midi-69)/12),g=ac.createGain(),end=when+dur,src=[];let chainIn=g;
  const osc=(type,fr,gain)=>{const o=ac.createOscillator();if(typeof type=='string')o.type=type;else o.setPeriodicWave(type);o.frequency.value=fr;const og=ac.createGain();og.gain.value=gain;o.connect(og);src.push(o);return{o,og}};
