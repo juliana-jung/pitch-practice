@@ -179,7 +179,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-2</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-3</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -526,13 +526,17 @@ function schedule(withCount,startQ){
  const spq=60/bpm();let st=ac.currentTime+.1;
  if(withCount){const mi=M.findIndex(m=>sQ>=m.start-1e-6&&sQ<m.start+m.len-1e-6);const beats=Math.max(2,Math.round(M[mi<0?ai:mi].len));for(let i=0;i<beats;i++)click(st+i*spq,i==0);st+=beats*spq}
  t0=st;const vMe=$('#vMe').value/100*.45,vO=$('#vOth').value/100*.22;
- const put=(n,v,me)=>{const s=Math.max(n.t,sQ),e=Math.min(n.t+n.d,toQ);if(e<=s+1e-6)return;tone(n.midi,t0+(s-sQ)*spq,(e-s)*spq,v,me?tMe:tOth,bus)};
+ const ev=[];const put=(n,v,me)=>{const s=Math.max(n.t,sQ),e=Math.min(n.t+n.d,toQ);if(e<=s+1e-6)return;ev.push([t0+(s-sQ)*spq,n.midi,(e-s)*spq,v,me?tMe:tOth])};
  if(vMe>0)line.forEach(n=>put(n,vMe,true));
- if(vO>0)score.tracks.forEach((t,i)=>{if(incl[i])t.notes.forEach(n=>{if(!lineKeys.has(n.k))put(n,vO,false)})});
+ const hid=new Set(lines.filter(l=>l.hidden).map(l=>score.tracks.findIndex(t=>t.name==l.name)).filter(i=>i>=0));
+ const oth=score.tracks.map((t,i)=>i).filter(i=>incl[i]&&!hid.has(i));const vO2=vO*Math.min(1,2.2/Math.sqrt(Math.max(1,oth.length)));
+ if(vO>0)oth.forEach(i=>score.tracks[i].notes.forEach(n=>{if(!lineKeys.has(n.k))put(n,vO2,false)}));
+ ev.sort((a,b)=>a[0]-b[0]);let k=0;const myBus=bus;
+ const pump=()=>{if(!playing||bus!==myBus)return;const lim=ac.currentTime+2.5;while(k<ev.length&&ev[k][0]<lim){const x=ev[k++];tone(x[1],x[0],x[2],x[3],x[4],myBus)}if(k<ev.length)timers.push(setTimeout(pump,300))};pump();
  const endMs=(t0+(toQ-sQ)*spq-ac.currentTime)*1000;
  timers.push(setTimeout(()=>{if(!playing)return;if($('#loop').checked){trail=[];schedule(false,fromQ)}else{halt();pausedQ=null;syncCursor(fromQ)}},endMs));
 }
-async function play(startQ){if(!score)return;ensureAudio();if(playing)halt();$('#play').disabled=true;try{await prepSounds()}finally{$('#play').disabled=false}bus=ac.createGain();bus.connect(ac.destination);playing=true;trail=[];$('#play').textContent='⏸ 일시정지';schedule($('#cnt').checked,startQ);loopUI()}
+async function play(startQ){if(!score)return;ensureAudio();if(playing)halt();$('#play').disabled=true;try{await prepSounds()}finally{$('#play').disabled=false}bus=ac.createGain();{const cp=ac.createDynamicsCompressor();cp.threshold.value=-12;cp.knee.value=8;cp.ratio.value=12;cp.attack.value=.003;cp.release.value=.25;bus.connect(cp);cp.connect(ac.destination)}playing=true;trail=[];$('#play').textContent='⏸ 일시정지';schedule($('#cnt').checked,startQ);loopUI()}
 function halt(){finalizeNote(target);playing=false;timers.forEach(clearTimeout);timers=[];if(bus){const b=bus;b.gain.setTargetAtTime(0,ac.currentTime,.02);setTimeout(()=>b.disconnect(),200)}bus=null;cancelAnimationFrame(raf);$('#play').textContent=pausedQ!=null?'▶ 이어서':'▶ 재생'}
 function pause(){const q=playQ;halt();pausedQ=q!=null?q:sQ;$('#play').textContent='▶ 이어서';draw()}
 function stop(){halt();pausedQ=null;try{osmd&&osmd.cursor&&osmd.cursor.hide();hideBar()}catch(e){}playQ=null;$('#play').textContent='▶ 재생';draw()}
