@@ -145,7 +145,7 @@ h3{font-size:15px;font-weight:500;margin:12px 0 8px}
 .edhead h2{font-size:17px;font-weight:500;margin:0;flex:1}
 .seg{display:grid;grid-template-columns:auto auto 1fr 1fr 44px;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .seg:last-child{border-bottom:0}
-.seg .ms{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.seg .ms{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;white-space:nowrap}
 .seg button{padding:0;color:var(--bad)}
 @media(max-width:560px){.seg{grid-template-columns:1fr 1fr 44px}.seg .ms{grid-column:1/3}.seg .x{grid-row:1;grid-column:3}}
 .share{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
@@ -179,7 +179,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-8</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-9</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -190,7 +190,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
   <h3>구간별로 부를 음 정하기</h3>
   <div id="segs"></div>
   <div class="row" style="margin-top:8px"><button id="segAdd">＋ 구간 추가</button></div>
-  <p class="hint">아래에 있는 구간이 위 구간보다 우선해요. 마디를 고르면 위 악보가 그 마디로 이동해요. 예: 첫 줄 "1~73마디 · 소프라노 · 위 음", 둘째 줄 "21~22마디 · 알토 · 위 음".</p>
+  <p class="hint">아래에 있는 구간이 위 구간보다 우선해요. 마디 중간에서 성부를 바꿀 때는 "몇 박부터", "몇 박까지"도 고르세요. 예: 첫 줄 "1마디 처음부터 ~ 73마디 끝까지 · 소프라노", 둘째 줄 "21마디 4박부터 ~ 35마디 끝까지 · 소프라노 솔로".</p>
   <h3>음표 하나씩 고치기</h3>
   <p class="hint" style="margin-top:0">편집 창이 열려 있을 때 위 악보의 음표를 누르면, 그 음을 지금 선율에 넣거나 빼요. 넣은 음은 초록색이 되고, 뺀 음은 검은색으로 돌아가요. 박마다 화음이 갈라지는 곳(예: 62마디)은 구간으로 큰 틀을 정한 다음 음표를 눌러 고치세요. <b id="ovn"></b></p>
   <div class="row" style="margin-top:6px"><button id="ovClr" hidden>이 선율의 개별 수정 모두 지우기</button></div>
@@ -379,10 +379,19 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 // 같은 음에서 갈라질 때: 짧은 음 뒤에 더 높은 음이 오면 짧은 쪽이 위 성부, 낮은 음이 오면 아래 성부
 function sameUp(tr,a,b){const S=a.d<b.d?a:b,L=S===a?b:a,e=S.t+S.d,nx=tr.notes.filter(o=>Math.abs(o.t-e)<1e-6&&o.midi!=S.midi).map(o=>o.midi);if(nx.length&&nx.every(m=>m>S.midi))return S;if(nx.length&&nx.every(m=>m<S.midi))return L;
  const v=n=>{const x=score.ix&&score.ix.find(x=>x.gi==(n.gi||[])[0]);return x?+x.v||0:0};const va=v(a),vb=v(b);return va!=vb?(va<vb?a:b):L}
+// 구간의 실제 시작·끝 시각. ab=시작 마디 안에서 몇 박째부터, bb=끝 마디 안에서 몇 박째까지 (4분음표 단위, 없으면 마디 전체)
+function segSpan(s){const M=score.measures,ok=s.a<=s.b,A=M[Math.min(s.a,s.b)],B=M[Math.max(s.a,s.b)];if(!A||!B)return[0,0];
+ const x=A.start+(ok&&s.ab>0&&s.ab<A.len-1e-6?s.ab:0),e=B.start+B.len,y=ok&&s.bb>0&&s.bb<B.len-1e-6?B.start+s.bb:e;return[x,y>x+1e-6?y:e]}
 function pickLine(segs){
  const M=score.measures,out=[],end0=n=>n.t+n.d-1e-6,ixOf={};(score.ix||[]).forEach(x=>ixOf[x.gi]=x);let held=null;
- M.forEach((m,i)=>{let sg=null;segs.forEach(s=>{if(i>=Math.min(s.a,s.b)&&i<=Math.max(s.a,s.b))sg=s});if(!sg)return;
-  const tr=score.tracks[sg.tr];if(!tr)return;const end=m.start+m.len-1e-6;
+ const SP=segs.map(s=>({s,p:segSpan(s)})),W=[];
+ M.forEach(m=>{const me=m.start+m.len,c=[m.start,me];SP.forEach(o=>o.p.forEach(v=>{if(v>m.start+1e-6&&v<me-1e-6&&!c.some(u=>Math.abs(u-v)<1e-6))c.push(v)}));c.sort((a,b)=>a-b);for(let j=0;j<c.length-1;j++)W.push({start:c[j],end:c[j+1],mid:j>0})});
+ let was=null;
+ W.forEach(m=>{let sg=null;SP.forEach(o=>{if(o.p[0]<=m.start+1e-6&&o.p[1]>=m.end-1e-6)sg=o.s});
+  const now=sg?sg.tr+'/'+sg.pk:'';
+  if(m.mid&&now!=was)out.forEach((o,q)=>{if(o.t<m.start-1e-6&&end0(o)>m.start){const c={...o,d:m.start-o.t,gi:(o.gi||[]).filter(g=>!ixOf[g]||ixOf[g].t<m.start-1e-6)};out[q]=c;if(held===o)held=c}}); // 마디 중간에 성부를 바꾸면 앞 음은 거기서 끝낸다
+  was=now;if(!sg)return;
+  const tr=score.tracks[sg.tr];if(!tr)return;const end=m.end-1e-6;
   const wantOf=L=>sg.pk=='b'?L-1:Math.min(+sg.pk,L-1),cand=[];
   tr.notes.forEach(n=>{if(n.t>=m.start-1e-6&&n.t<=end){if(n.snd.indexOf(n.midi)==wantOf(n.snd.length))cand.push(n);return}
    // 앞 마디에서 붙임줄로 넘어온 음: 이 성부가 비어 있으면 이어받는다
@@ -400,13 +409,14 @@ function buildLine(){
  (LL.add||[]).forEach(k=>{if(have.has(k))return;const bi=+k.split(':')[0];const n=((score.tracks[bi]||{}).notes||[]).find(x=>x.k==k);if(n){res.push(n);have.add(k)}});
  line=res.sort((a,b)=>a.t-b.t);lineSet=new Set(line);lineKeys=have;draw();sheetLater();
 }
+function beatOpts(m,end){const st=beatU/2,o=[end?'':'<option value="0">처음부터</option>'];for(let v=st;v<m.len-1e-6;v+=st){const p=v/beatU,w=Math.floor(p+1e-6),h=p-w>.01;o.push(`<option value="${v}">${end?(h?(w?w+'박 반까지':'반 박까지'):w+'박까지'):(w+1)+(h?'박 반부터':'박부터')}</option>`)}if(end)o.push('<option value="0">끝까지</option>');return o.join('')}
 function renderLines(){
  $('#lineSel').innerHTML=lines.map((l,i)=>`<option value="${i}">${esc(l.name)}</option>`).join('');$('#lineSel').value=cur;
  const M=score.measures,mo=M.map((m,i)=>`<option value="${i}">${esc(m.n)}</option>`).join('');
  const to=score.tracks.map((t,i)=>`<option value="${i}">${esc(t.name)}</option>`).join('');
  const po=[['0','위 음'],['1','두 번째 음'],['2','세 번째 음'],['b','아래 음']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
- $('#segs').innerHTML=lines[cur].segs.map((s,i)=>`<div class="seg" data-i="${i}"><div class="ms"><select data-k="a" aria-label="시작 마디">${mo}</select>~<select data-k="b" aria-label="끝 마디">${mo}</select>마디</div><select data-k="tr" aria-label="성부">${to}</select><select data-k="pk" aria-label="갈라질 때">${po}</select><button class="x" aria-label="구간 삭제">✕</button></div>`).join('');
- $('#segs').querySelectorAll('.seg').forEach(row=>{const s=lines[cur].segs[+row.dataset.i];row.querySelectorAll('select').forEach(el=>el.value=String(s[el.dataset.k]))});
+ $('#segs').innerHTML=lines[cur].segs.map((s,i)=>`<div class="seg" data-i="${i}"><div class="ms"><span><select data-k="a" aria-label="시작 마디">${mo}</select>마디 <select data-k="ab" aria-label="시작 박">${beatOpts(M[s.a]||M[0],0)}</select></span><span>~ <select data-k="b" aria-label="끝 마디">${mo}</select>마디 <select data-k="bb" aria-label="끝 박">${beatOpts(M[s.b]||M[0],1)}</select></span></div><select data-k="tr" aria-label="성부">${to}</select><select data-k="pk" aria-label="갈라질 때">${po}</select><button class="x" aria-label="구간 삭제">✕</button></div>`).join('');
+ $('#segs').querySelectorAll('.seg').forEach(row=>{const s=lines[cur].segs[+row.dataset.i];row.querySelectorAll('select').forEach(el=>{const k=el.dataset.k;el.value=String(k=='ab'||k=='bb'?s[k]||0:s[k]);if(el.selectedIndex<0)el.value='0'})});
  buildLine();renderParts();
 }
 function renderParts(){$('#parts').innerHTML=lines.map((l,i)=>l.hidden?'':`<button aria-pressed="${i==cur}" data-i="${i}">${esc(l.name)}</button>`).join('');renderOrder();updOv();const on=$('#parts [aria-pressed=true]');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'})}
@@ -427,7 +437,10 @@ function toggleNoteAt(ux,uy){if(!osmd||!score)return false;let best=null,bd=2.4;
  if(lineKeys.has(n.k)){L.add=L.add.filter(k=>k!=n.k);if(!L.del.includes(n.k))L.del.push(n.k)}else{L.del=L.del.filter(k=>k!=n.k);if(!L.add.includes(n.k))L.add.push(n.k)}
  saveLines();buildLine();updOv();try{ensureAudio();prepSounds().then(()=>tone(n.midi,ac.currentTime+.03,.5,.4,tMe,ac.destination))}catch(e){}return true}
 $('#parts').onclick=e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;saveLines();renderLines();if(playing){pause();play(pausedQ)}};
-$('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(k=='a'||k=='b'||k=='tr'||k=='pk'){const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=(k=='a'||k=='b')?+e.target.value:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;saveLines();buildLine()});
+$('#segs').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;{const row=lines[cur].segs[+e.target.closest('.seg').dataset.i];pendingShow=(k=='a'||k=='b')?+e.target.value:k=='bb'?row.b:Math.min(row.a,row.b);pin(true)}const s=lines[cur].segs[+e.target.closest('.seg').dataset.i];s[k]=k=='pk'?e.target.value:+e.target.value;if(k=='a')delete s.ab;if(k=='b')delete s.bb;
+ if((k=='ab'||k=='bb')&&!s[k])delete s[k];
+ if(s.a==s.b&&s.ab>0&&s.bb>0&&s.bb<=s.ab)delete s[k=='ab'?'bb':'ab']; // 끝이 시작보다 앞이면 방금 고른 쪽을 살린다
+ saveLines();if(k=='tr'||k=='pk')buildLine();else renderLines()});
 $('#segs').addEventListener('click',e=>{if(!e.target.classList.contains('x'))return;const segs=lines[cur].segs;if(segs.length<2)return;segs.splice(+e.target.closest('.seg').dataset.i,1);saveLines();renderLines()});
 $('#segAdd').onclick=()=>{if(!score)return;const a=+$('#la').value,b=+$('#lb').value;lines[cur].segs.push({a,b,tr:Math.min(1,score.tracks.length-1),pk:'0'});pendingShow=Math.min(a,b);pin(true);saveLines();renderLines()};
 $('#lineSel').onchange=e=>{cur=+e.target.value;saveLines();renderLines()};
@@ -702,7 +715,7 @@ $('#edSize').onclick=()=>{calcAnc();ancFreeze=true;const b=document.body.classLi
 $('#edClose').onclick=()=>{calcAnc();ancFreeze=true;$('#editor').hidden=true;document.body.classList.remove('editing','edbig');$('#edSize').textContent='▴ 크게';$('#renBox').hidden=true;setMode(false);setTimeout(reRender,60)};
 $('#exp').onclick=()=>{if(!score)return;const data={type:'pitch-practice',v:1,score:{...score,tracks:score.tracks.map(t=>({name:t.name,notes:t.notes.map(({snd,...r})=>r)}))},lines};
  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(score.title||'합창').replace(/[\\/:*?"<>|]/g,'')+' 연습파일.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000)};
-$('#segs').addEventListener('focusin',e=>{const r=e.target.closest('.seg');if(!r||!score)return;const sg=lines[cur].segs[+r.dataset.i];if(sg&&e.target.dataset.k=='b')showMeasure(sg.b);else if(sg)showMeasure(Math.min(sg.a,sg.b))});
+$('#segs').addEventListener('focusin',e=>{const r=e.target.closest('.seg');if(!r||!score)return;const sg=lines[cur].segs[+r.dataset.i];if(sg&&(e.target.dataset.k=='b'||e.target.dataset.k=='bb'))showMeasure(sg.b);else if(sg)showMeasure(Math.min(sg.a,sg.b))});
 
 // ---------- 악보 고치기 ----------
 let fixMode=false,selGi=null,undoStack=[];
