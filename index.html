@@ -179,7 +179,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-7</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-8</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -376,13 +376,26 @@ function guessFifths(sc){const c=new Array(12).fill(0);sc.tracks.forEach(t=>t.no
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
 // ---------- 선율 조립 ----------
-function buildLine(){
- const segs=lines[cur].segs,M=score.measures,out=[];
+// 같은 음에서 갈라질 때: 짧은 음 뒤에 더 높은 음이 오면 짧은 쪽이 위 성부, 낮은 음이 오면 아래 성부
+function sameUp(tr,a,b){const S=a.d<b.d?a:b,L=S===a?b:a,e=S.t+S.d,nx=tr.notes.filter(o=>Math.abs(o.t-e)<1e-6&&o.midi!=S.midi).map(o=>o.midi);if(nx.length&&nx.every(m=>m>S.midi))return S;if(nx.length&&nx.every(m=>m<S.midi))return L;
+ const v=n=>{const x=score.ix&&score.ix.find(x=>x.gi==(n.gi||[])[0]);return x?+x.v||0:0};const va=v(a),vb=v(b);return va!=vb?(va<vb?a:b):L}
+function pickLine(segs){
+ const M=score.measures,out=[],end0=n=>n.t+n.d-1e-6,ixOf={};(score.ix||[]).forEach(x=>ixOf[x.gi]=x);let held=null;
  M.forEach((m,i)=>{let sg=null;segs.forEach(s=>{if(i>=Math.min(s.a,s.b)&&i<=Math.max(s.a,s.b))sg=s});if(!sg)return;
-  const tr=score.tracks[sg.tr];if(!tr)return;const end=m.start+m.len-1e-6;const pick=[];
-  tr.notes.forEach(n=>{if(n.t<m.start-1e-6||n.t>end)return;const L=n.snd.length;const want=sg.pk=='b'?L-1:Math.min(+sg.pk,L-1);if(n.snd.indexOf(n.midi)!=want)return;
-   const dup=pick.find(o=>Math.abs(o.t-n.t)<1e-6&&o.midi==n.midi);if(dup){if(sg.pk=='b'?n.d<dup.d:n.d>dup.d)pick[pick.indexOf(dup)]=n;return}pick.push(n)});
+  const tr=score.tracks[sg.tr];if(!tr)return;const end=m.start+m.len-1e-6;
+  const wantOf=L=>sg.pk=='b'?L-1:Math.min(+sg.pk,L-1),cand=[];
+  tr.notes.forEach(n=>{if(n.t>=m.start-1e-6&&n.t<=end){if(n.snd.indexOf(n.midi)==wantOf(n.snd.length))cand.push(n);return}
+   // 앞 마디에서 붙임줄로 넘어온 음: 이 성부가 비어 있으면 이어받는다
+   if(n.t<m.start&&end0(n)>m.start)(n.gi||[]).forEach((g,j)=>{const x=ixOf[g];if(!j||!x||x.t<m.start-1e-6||x.t>end)return;const s=[...new Set(tr.notes.filter(o=>o.t<=x.t+1e-6&&end0(o)>x.t).map(o=>o.midi))].sort((a,b)=>b-a);if(s.indexOf(n.midi)==wantOf(s.length))cand.push({...n,t:x.t,d:n.t+n.d-x.t,gi:n.gi.slice(j),snd:s,k:n.k+'~'+j,cont:1})})});
+  cand.sort((a,b)=>a.t-b.t);const pick=[];
+  cand.forEach(n=>{const dup=pick.find(o=>Math.abs(o.t-n.t)<1e-6&&o.midi==n.midi);
+   if(dup){if(dup.cont||n.cont||Math.abs(dup.d-n.d)<1e-6)return;const u=sameUp(tr,dup,n),want=sg.pk=='0'?u:(u===n?dup:n);if(want===n){pick[pick.indexOf(dup)]=n;if(held===dup)held=n}return}
+   if(held&&end0(held)>n.t&&(n.cont||held.midi==n.midi))return; // 이미 길게 내고 있는 음
+   pick.push(n);held=n});
   out.push(...pick)});
+ return out}
+function buildLine(){
+ const out=pickLine(lines[cur].segs);
  const LL=lines[cur],del=new Set(LL.del||[]);const res=out.filter(n=>!del.has(n.k));const have=new Set(res.map(n=>n.k));
  (LL.add||[]).forEach(k=>{if(have.has(k))return;const bi=+k.split(':')[0];const n=((score.tracks[bi]||{}).notes||[]).find(x=>x.k==k);if(n){res.push(n);have.add(k)}});
  line=res.sort((a,b)=>a.t-b.t);lineSet=new Set(line);lineKeys=have;draw();sheetLater();
@@ -452,7 +465,7 @@ function draw(){
  cx.fillStyle='#6c8063';cx.font='11px "Noto Sans KR",sans-serif';
  for(let m=lo;m<=hi;m++){const pc=((m%12)+12)%12;if([1,3,6,8,10].includes(pc)&&rh<16)continue;cx.fillText(label(midiName(m)),4,Y(m)+rh/2)}
 }
-function rr(x,y,w,h,r){r=Math.min(r,h/2,w/2);cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.fill()}
+function rr(x,y,w,h,r){w=Math.max(1,w);h=Math.max(1,h);r=Math.min(r,h/2,w/2);cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.fill()}
 function maxX(){const M=score.measures,l=M[M.length-1];return Math.max(0,l.start+l.len-(W-GUT)/view.ppq+1)}
 $('#zi').onclick=()=>{view.ppq=Math.min(160,view.ppq*1.3);draw()};
 $('#zo').onclick=()=>{view.ppq=Math.max(14,view.ppq/1.3);draw()};
@@ -604,9 +617,10 @@ const PLAIN=[[48,'whole',0],[36,'half',1],[24,'half',0],[18,'quarter',1],[12,'qu
 function pieces(L){const out=[];let g=0;while(L>0&&g++<40){let v=null;if(L%3==0){v=PLAIN.find(x=>x[0]<=L)}else{const t=TRIP.find(x=>x[0]<=L);if(t)v=[t[0],t[1],0,1]}if(!v)break;out.push(v);L-=v[0]}return out}
 function xmlPitch(name){const m=/^([A-G])(#{1,2}|b{1,2})?(-?\d)$/.exec(name);const al=m[2]?(m[2][0]=='#'?1:-1)*m[2].length:0;return`<pitch><step>${m[1]}</step>${al?`<alter>${al}</alter>`:''}<octave>${m[3]}</octave></pitch>`}
 function colorXML(){const doc=new DOMParser().parseFromString(score.xml,'application/xml');const all=doc.getElementsByTagName('note');const NS=doc.documentElement.namespaceURI;
- line.forEach(n=>(n.gi||[]).forEach(g=>{const el=all[g];if(!el)return;let nh=[...el.children].find(c=>c.tagName=='notehead');
+ const IX=score.ix||[],byG={};IX.forEach(x=>byG[x.gi]=x);const gs=new Set(line.flatMap(n=>n.gi||[]));[...gs].forEach(g=>{const x=byG[g];if(x)IX.forEach(y=>{if(!y.rest&&y.pi==x.pi&&y.midi==x.midi&&Math.abs(y.t-x.t)<1e-6&&Math.abs(y.d-x.d)<1e-6)gs.add(y.gi)})}); // 두 성부가 같은 음이면 둘 다 색칠
+ gs.forEach(g=>{const el=all[g];if(!el)return;let nh=[...el.children].find(c=>c.tagName=='notehead');
   if(!nh){nh=doc.createElementNS(NS,'notehead');nh.textContent='normal';const before=[...el.children].find(c=>['notations','lyric','play','listen'].includes(c.tagName));before?el.insertBefore(nh,before):el.appendChild(nh)}
-  nh.setAttribute('color','#1f8a2c')}));
+  nh.setAttribute('color','#1f8a2c')});
  [...doc.getElementsByTagName('part-name')].forEach(e=>e.textContent=koName(e.textContent.trim()));[...doc.getElementsByTagName('part-abbreviation')].forEach(e=>{const pn=e.parentNode.getElementsByTagName('part-name')[0];if(pn)e.textContent=pn.textContent.slice(0,1)});
  return new XMLSerializer().serializeToString(doc)}
 let emitted=new Set();
