@@ -179,7 +179,7 @@ body.editing #wrongL,body.editing #wpop{display:none}
 </div>
 <section class="editor" id="editor" hidden aria-label="선율 편집">
  <div class="in">
-  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-6</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
+  <div class="edhead"><h2>✏️ 편집 <small style="font-size:11px;font-weight:300;color:var(--soft)">버전 12.16-7</small></h2><button id="edSize" aria-label="편집 창 크기">▴ 크게</button><button class="pri" id="edClose">완료</button></div>
   <div class="mtabs" role="tablist"><button id="mLine" aria-selected="true">🎯 내 선율 정하기</button><button id="mFix" aria-selected="false">✍️ 악보 고치기</button></div>
   <div id="modeLine">
   <div class="row">
@@ -364,7 +364,7 @@ function loadScore(sc,keep){
  incl=score.tracks.map(t=>!/ · \d성부$/.test(t.name));
  $('#ttl').firstChild.textContent=score.title;$('#sub').textContent=score.tracks.filter((t,i)=>incl[i]).map(t=>t.name).join(' · ')+' / '+score.measures.length+'마디';
  $('#empty').hidden=true;
- if(score.bpm&&!keep){$('#tempo').value=score.bpm;$('#bpmv').textContent='♩='+score.bpm}
+ beatU=beatUnit(score);if(score.bpm&&!keep)$('#tempo').value=Math.round(score.bpm/beatU);showBpm();
  const opts=score.measures.map((m,i)=>`<option value="${i}">${esc(m.n)}</option>`).join('');
  const oa=$('#la').value,ob=$('#lb').value;$('#la').innerHTML=opts;$('#lb').innerHTML=opts;$('#la').value=keep&&+oa<=last?oa:0;$('#lb').value=keep&&+ob<=last?ob:last;
  $('#trks').innerHTML=score.tracks.map((t,i)=>`<label class="chk"><input type="checkbox" data-i="${i}" ${incl[i]?'checked':''}><span class="dot" style="background:${COLORS[i%COLORS.length]}"></span>${esc(t.name)}</label>`).join('');
@@ -468,7 +468,9 @@ cv.addEventListener('pointerup',e=>{if(!drag||!score)return;const mv=drag.moved;
 // ---------- 소리 ----------
 let ac=null,playing=false,bus=null,timers=[],t0=0,fromQ=0,toQ=0,raf=0;
 function ensureAudio(){if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();if(ac.state=='suspended')ac.resume()}
-const bpm=()=>+$('#tempo').value;
+let beatU=1;const beatUnit=sc=>{const m=/<beat-type[^>]*>\s*(\d+)/.exec(sc.xml||'');return m&&+m[1]==2?2:1}; // 2/2·3/2·4/2는 2분음표가 한 박
+const bpm=()=>+$('#tempo').value*beatU; // 늘 4분음표 기준
+function showBpm(){$('#bpmv').textContent=(beatU==2?'2분음표=':'♩=')+$('#tempo').value}
 const TONES=[['piano','피아노','acoustic_grand_piano'],['choir','합창 (아~)','choir_aahs'],['voice','목소리 (우~)','voice_oohs'],['flute','플루트','flute'],['clarinet','클라리넷','clarinet'],['oboe','오보에','oboe'],['strings','현악 합주','string_ensemble_1'],['cello','첼로','cello'],['organ','오르간','church_organ'],['sine','전자음 (가벼운 소리)',null]];
 const SYN={choir:'voice',voice:'voice',oboe:'clarinet',cello:'strings'},SUST=new Set(['choir','voice','flute','clarinet','oboe','strings','cello','organ']);
 const SF='https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/',FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];const sfData={},sfBuf={},sfLoading={};
@@ -524,7 +526,7 @@ function range(){const M=score.measures,a=Math.min(+$('#la').value,+$('#lb').val
 function schedule(withCount,startQ){
  const M=score.measures;let ai;[fromQ,toQ,ai]=range();sQ=(startQ!=null&&startQ>=fromQ-1e-6&&startQ<toQ-1e-6)?startQ:fromQ;
  const spq=60/bpm();let st=ac.currentTime+.1;
- if(withCount){const mi=M.findIndex(m=>sQ>=m.start-1e-6&&sQ<m.start+m.len-1e-6);const beats=Math.max(2,Math.round(M[mi<0?ai:mi].len));for(let i=0;i<beats;i++)click(st+i*spq,i==0);st+=beats*spq}
+ if(withCount){const mi=M.findIndex(m=>sQ>=m.start-1e-6&&sQ<m.start+m.len-1e-6);const ln=M[mi<0?ai:mi].len,u=Math.abs(ln/beatU-Math.round(ln/beatU))<1e-6?beatU:1,beats=Math.max(2,Math.round(ln/u));for(let i=0;i<beats;i++)click(st+i*u*spq,i==0);st+=beats*u*spq}
  t0=st;const vMe=$('#vMe').value/100*.45,vO=$('#vOth').value/100*.22;
  const ev=[];const put=(n,v,me)=>{const s=Math.max(n.t,sQ),e=Math.min(n.t+n.d,toQ);if(e<=s+1e-6)return;ev.push([t0+(s-sQ)*spq,n.midi,(e-s)*spq,v,me?tMe:tOth])};
  if(vMe>0)line.forEach(n=>put(n,vMe,true));
@@ -542,7 +544,7 @@ function pause(){const q=playQ;halt();pausedQ=q!=null?q:sQ;$('#play').textConten
 function stop(){halt();pausedQ=null;try{osmd&&osmd.cursor&&osmd.cursor.hide();hideBar()}catch(e){}playQ=null;$('#play').textContent='▶ 재생';draw()}
 $('#play').onclick=()=>playing?pause():play(pausedQ);
 $('#rew').onclick=()=>{if(!score)return;const[f]=range();pausedQ=null;if(playing)play(f);else{playQ=null;$('#play').textContent='▶ 재생';syncCursor(f);view.x=f;draw()}};
-$('#tempo').oninput=e=>{$('#bpmv').textContent='♩='+e.target.value};
+$('#tempo').oninput=showBpm;
 $('#tempo').onchange=()=>{if(playing){pause();play(pausedQ)}};
 function seek(q){if(!score)return;const M=score.measures;let[f,t]=range();if(q<f-1e-6||q>=t-1e-6){const mi=M.findIndex(m=>q>=m.start-1e-6&&q<m.start+m.len-1e-6);if(mi>=0){$('#la').value=mi;if(+$('#lb').value<mi)$('#lb').value=M.length-1}}pausedQ=q;play(q)}
 function loopUI(){if(!playing)return;const q=sQ+(ac.currentTime-t0)*bpm()/60;playQ=q>=sQ-1e-6?q:null;
